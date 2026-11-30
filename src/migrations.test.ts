@@ -13,9 +13,14 @@ function migrationVersions(): number[] {
 }
 
 describe("sql migrations", () => {
-  it("numbers migrations consecutively from 1 without duplicates", () => {
+  // Streng aufsteigend ab 1, aber nicht lueckenlos: parallel entwickelte
+  // Zweige reservieren sich je eine Nummer (17, 18, 19 ...), und bis alle
+  // gemergt sind, fehlt auf einem Zweig die eines anderen. Eine doppelte oder
+  // rueckwaerts laufende Nummer bleibt ein Fehler.
+  it("numbers migrations strictly ascending from 1 without duplicates", () => {
     const versions = migrationVersions();
-    expect(versions).toEqual(versions.map((_, i) => i + 1));
+    expect(versions[0]).toBe(1);
+    versions.slice(1).forEach((v, i) => expect(v).toBeGreaterThan(versions[i]));
   });
 
   it("creates the tables the time tracking needs", () => {
@@ -68,5 +73,10 @@ describe("sql migrations", () => {
     expect(source).toContain("add_todo_tags");
     expect(source).toContain("CREATE TABLE IF NOT EXISTS todo_tags");
     expect(source).toContain("REFERENCES todos(id) ON DELETE CASCADE");
+  });
+
+  it("gives todos a nullable recurrence column", () => {
+    expect(source).toContain("add_recurrence_to_todos");
+    expect(source).toContain("ALTER TABLE todos ADD COLUMN recurrence TEXT DEFAULT NULL;");
   });
 });

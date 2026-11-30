@@ -27,6 +27,7 @@ use unicode_normalization::char::is_combining_mark;
 
 use super::echo::quoted;
 use super::slots::{SLOT_MINUTES, SLOTS_PER_DAY, slot_label};
+use crate::recurrence;
 use crate::tags;
 
 /// Die beiden Fehlerarten, die die Tools unterschiedlich beantworten.
@@ -87,6 +88,9 @@ pub struct Todo {
     pub category_id: Option<i64>,
     pub category_name: Option<String>,
     pub category_color: Option<String>,
+    /// "daily", "weekdays", "weekly", "monthly", "yearly" oder `None` fuer
+    /// einmalig. Setzt eine Faelligkeit voraus.
+    pub recurrence: Option<String>,
 }
 
 #[derive(sqlx::FromRow)]
@@ -103,6 +107,7 @@ struct TodoRow {
     category_id: Option<i64>,
     category_name: Option<String>,
     category_color: Option<String>,
+    recurrence: Option<String>,
 }
 
 impl From<TodoRow> for Todo {
@@ -123,8 +128,34 @@ impl From<TodoRow> for Todo {
             category_id: row.category_id,
             category_name: row.category_name,
             category_color: row.category_color,
+            // Wie `toRecurrence` in src/types.ts: Unbekanntes heisst einmalig.
+            recurrence: row.recurrence.filter(|r| recurrence::is_recurrence(r)),
         }
     }
+}
+
+/// Was `update_todo` zurueckgibt: die Aufgabe -- flach, wie vor der
+/// Wiederholung -- und die Folgeaufgabe, die das Erledigen einer
+/// wiederkehrenden Aufgabe erzeugt hat, sonst `null`.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct UpdatedTodo {
+    #[serde(flatten)]
+    pub todo: Todo,
+    pub follow_up: Option<Todo>,
+}
+
+/// Eine neue Aufgabe fuer `create_todo`. Ein Struct statt acht
+/// Positionsparametern -- die Liste waere Clippy zu lang und an jeder
+/// Aufrufstelle eine Reihe gleich aussehender `None`.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct NewTodo<'a> {
+    pub title: &'a str,
+    pub due_date: Option<&'a str>,
+    pub category: Option<&'a str>,
+    pub description: Option<&'a str>,
+    pub todo_type: Option<&'a str>,
+    pub tags: &'a [String],
+    pub recurrence: Option<&'a str>,
 }
 
 /// Eine Kategorie, so wie `list_categories` sie liefert.
@@ -155,6 +186,8 @@ pub struct TodoUpdate {
     pub category: Option<Option<String>>,
     /// `None` unveraendert, `Some(leer)` leert, sonst ersetzt die Menge.
     pub tags: Option<Vec<String>>,
+    /// Wie `due_date`: `Some(None)` macht die Aufgabe einmalig.
+    pub recurrence: Option<Option<String>>,
 }
 
 impl TodoUpdate {
@@ -166,6 +199,7 @@ impl TodoUpdate {
             && self.due_date.is_none()
             && self.category.is_none()
             && self.tags.is_none()
+            && self.recurrence.is_none()
     }
 }
 
@@ -243,6 +277,17 @@ fn check_type(todo_type: &str) -> Result<(), StoreError> {
         "{} ist kein Aufgabentyp; erlaubt sind {}.",
         quoted(todo_type),
         TYPES.join(", ")
+    ))
+}
+
+fn check_recurrence(value: &str) -> Result<(), StoreError> {
+    if recurrence::is_recurrence(value) {
+        return Ok(());
+    }
+    bad_request(format!(
+        "{} ist keine Wiederholung; erlaubt sind {}.",
+        quoted(value),
+        recurrence::RECURRENCES.join(", ")
     ))
 }
 
@@ -483,6 +528,7 @@ async fn map_category_fk_error(pool: &Pool<Sqlite>, error: sqlx::Error) -> Store
 /// Array `[]`, nie NULL.
 const TODO_COLUMNS: &str = "t.id, t.title, t.description, t.done, t.status, t.type,
      t.created_at, t.due_date, t.category_id, c.name AS category_name, c.color AS category_color,
+     t.recurrence,
      (SELECT json_group_array(tt.name) FROM todo_tags tt WHERE tt.todo_id = t.id) AS tags";
 
 /// Die eine Stelle, an der steht, was "nicht im Papierkorb" heisst. Spiegelt
@@ -580,17 +626,28 @@ pub async fn list_todos(
 /// Legt eine Aufgabe an und gibt sie zurueck.
 ///
 /// Ohne Angabe gelten dieselben Vorgaben wie im Frontend:
-/// Status "todo", Typ "task", nicht erledigt, keine Faelligkeit, keine Kategorie.
-/// `tags` durchlaufen `tags::normalize_tags`; Unbrauchbares faellt dort weg.
-pub async fn add_todo_tagged(
-    pool: &Pool<Sqlite>,
-    title: &str,
-    due_date: Option<&str>,
-    category: Option<&str>,
-    description: Option<&str>,
-    todo_type: Option<&str>,
-    tags: &[String],
-) -> Result<Todo, StoreError> {
+/// Status "todo", Typ "task", nicht erledigt, keine Faelligkeit, keine
+/// Kategorie, einmalig. `tags` durchlaufen `tags::normalize_tags`;
+/// Unbrauchbares faellt dort weg. Eine Wiederholung ohne Faelligkeit ist ein
+/// Fehler -- wann die naechste faellig waere, liesse sich sonst nicht sagen.
+pub async fn create_todo(pool: &Pool<Sqlite>, new: NewTodo<'_>) -> Result<Todo, StoreError> {
+    let NewTodo {
+        title,
+        due_date,
+        category,
+        description,
+        todo_type,
+        tags,
+        recurrence,
+    } = new;
+    if let Some(recurrence) = recurrence {
+        check_recurrence(recurrence)?;
+        if due_date.is_none() {
+            return bad_request(
+                "Eine wiederkehrende Aufgabe braucht eine Faelligkeit: \"due_date\" mitgeben.",
+            );
+        }
+    }
     let title = title.trim();
     if title.is_empty() {
         return bad_request("Der Titel darf nicht leer sein.");
@@ -612,8 +669,8 @@ pub async fn add_todo_tagged(
     // und Z, das `new Date().toISOString()` im Frontend schreibt, und ohne neue
     // Abhaengigkeit.
     let insert = sqlx::query_scalar(
-        "INSERT INTO todos (title, description, done, status, type, created_at, due_date, category_id)
-         VALUES (?, ?, 0, 'todo', ?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), ?, ?)
+        "INSERT INTO todos (title, description, done, status, type, created_at, due_date, category_id, recurrence)
+         VALUES (?, ?, 0, 'todo', ?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), ?, ?, ?)
          RETURNING id",
     )
     .bind(title)
@@ -621,6 +678,7 @@ pub async fn add_todo_tagged(
     .bind(todo_type)
     .bind(due_date)
     .bind(category_id)
+    .bind(recurrence)
     .fetch_one(&mut *tx)
     .await;
     let id: i64 = match insert {
@@ -640,9 +698,35 @@ pub async fn add_todo_tagged(
     select_todo(pool, id).await
 }
 
-/// `add_todo_tagged` ohne Tags. Nur noch fuer die Tests: das Tool ruft
-/// `add_todo_tagged` direkt, und ausserhalb der Tests waere das hier toter
-/// Code, an dem Clippy scheitert.
+/// `create_todo` mit Tags, aber ohne Wiederholung -- die Form, die die Tests
+/// seit den Tags benutzen. Das Tool ruft `create_todo` direkt.
+#[cfg(test)]
+pub async fn add_todo_tagged(
+    pool: &Pool<Sqlite>,
+    title: &str,
+    due_date: Option<&str>,
+    category: Option<&str>,
+    description: Option<&str>,
+    todo_type: Option<&str>,
+    tags: &[String],
+) -> Result<Todo, StoreError> {
+    create_todo(
+        pool,
+        NewTodo {
+            title,
+            due_date,
+            category,
+            description,
+            todo_type,
+            tags,
+            recurrence: None,
+        },
+    )
+    .await
+}
+
+/// `add_todo_tagged` ohne Tags. Nur fuer die Tests: ausserhalb waere das hier
+/// toter Code, an dem Clippy scheitert.
 #[cfg(test)]
 pub async fn add_todo(
     pool: &Pool<Sqlite>,
@@ -655,12 +739,29 @@ pub async fn add_todo(
     add_todo_tagged(pool, title, due_date, category, description, todo_type, &[]).await
 }
 
-/// Aendert genau die Felder, die angegeben wurden, und gibt die Aufgabe zurueck.
+/// `update_todo_reporting` ohne die Folgeaufgabe -- die Form, gegen die die
+/// Tests aus der Zeit davor geschrieben sind.
+#[cfg(test)]
 pub async fn update_todo(
     pool: &Pool<Sqlite>,
     id: i64,
     update: TodoUpdate,
 ) -> Result<Todo, StoreError> {
+    update_todo_reporting(pool, id, update).await.map(|updated| updated.todo)
+}
+
+/// Aendert genau die Felder, die angegeben wurden, und gibt die Aufgabe zurueck.
+///
+/// Setzt der Aufruf eine wiederkehrende Aufgabe von nicht-erledigt auf
+/// "done", entsteht in derselben Transaktion ihre Folgeaufgabe
+/// (`recurrence::spawn_follow_up`, Regel wie `updateTodoStatus` in
+/// src/storeTypes.ts); sie kommt als `follow_up` zurueck. "Heute" ist das
+/// lokale Datum der Maschine, `date('now','localtime')` von SQLite.
+pub async fn update_todo_reporting(
+    pool: &Pool<Sqlite>,
+    id: i64,
+    update: TodoUpdate,
+) -> Result<UpdatedTodo, StoreError> {
     if update.is_empty() {
         return bad_request("Es wurde kein zu aenderndes Feld angegeben.");
     }
@@ -685,6 +786,9 @@ pub async fn update_todo(
     if let Some(todo_type) = &update.r#type {
         check_type(todo_type)?;
     }
+    if let Some(Some(value)) = &update.recurrence {
+        check_recurrence(value)?;
+    }
     let due_date = match &update.due_date {
         Some(Some(date)) => Some(Some(check_date(date)?)),
         Some(None) => Some(None),
@@ -698,6 +802,28 @@ pub async fn update_todo(
         None => None,
     };
     let existing = select_todo(pool, id).await?;
+
+    // Eine Wiederholung setzt eine Faelligkeit voraus -- gemessen am Stand
+    // NACH dem Aufruf, damit auch das Leeren der Faelligkeit an einer
+    // wiederkehrenden Aufgabe auffaellt.
+    let will_recur = match &update.recurrence {
+        Some(value) => value.is_some(),
+        None => existing.recurrence.is_some(),
+    };
+    let will_have_due = match &due_date {
+        Some(value) => value.is_some(),
+        None => existing.due_date.is_some(),
+    };
+    if will_recur && !will_have_due {
+        return bad_request(if matches!(update.recurrence, Some(Some(_))) {
+            "Eine wiederkehrende Aufgabe braucht eine Faelligkeit: \"due_date\" mitgeben."
+        } else {
+            "Die Aufgabe wiederholt sich und braucht darum eine Faelligkeit. Wer sie \
+             entfernen will, setzt zugleich \"clear_recurrence\"."
+        });
+    }
+    // Nur der Uebergang nach "done" erzeugt eine Folgeaufgabe.
+    let completing = update.status.as_deref() == Some(STATUS_DONE) && existing.status != STATUS_DONE;
 
     let mut assignments: Vec<&str> = Vec::new();
     if title.is_some() {
@@ -721,6 +847,9 @@ pub async fn update_todo(
     }
     if category_id.is_some() {
         assignments.push("category_id = ?");
+    }
+    if update.recurrence.is_some() {
+        assignments.push("recurrence = ?");
     }
 
     let new_tags = update.tags.as_deref().map(tags::normalize_tags);
@@ -770,6 +899,9 @@ pub async fn update_todo(
         if let Some(category_id) = category_id {
             query = query.bind(category_id);
         }
+        if let Some(value) = &update.recurrence {
+            query = query.bind(value.clone());
+        }
         match query.bind(existing.id).execute(&mut *tx).await {
             Ok(result) => result.rows_affected(),
             Err(error) => {
@@ -793,9 +925,23 @@ pub async fn update_todo(
     if let Some(new_tags) = &new_tags {
         tags::replace_tags(&mut tx, existing.id, new_tags).await?;
     }
+    // Nach den Tags: die Folgeaufgabe kopiert, was dieser Aufruf geschrieben hat.
+    let follow_up_id = if completing {
+        let today: String = sqlx::query_scalar("SELECT date('now', 'localtime')")
+            .fetch_one(&mut *tx)
+            .await?;
+        recurrence::spawn_follow_up(&mut tx, existing.id, &today).await?
+    } else {
+        None
+    };
     tx.commit().await?;
 
-    select_todo(pool, id).await
+    let todo = select_todo(pool, id).await?;
+    let follow_up = match follow_up_id {
+        Some(follow_up_id) => Some(select_todo(pool, follow_up_id).await?),
+        None => None,
+    };
+    Ok(UpdatedTodo { todo, follow_up })
 }
 
 /// Legt eine Aufgabe in den Papierkorb und gibt zurueck, was abgelegt wurde.
@@ -973,7 +1119,7 @@ pub async fn book_time(
     })
 }
 
-/// Muss dem echten Schema nach Migration 16 entsprechen -- insbesondere
+/// Muss dem echten Schema nach Migration 19 entsprechen -- insbesondere
 /// `categories.name` mit `UNIQUE COLLATE NOCASE` und `time_slots` OHNE
 /// Fremdschluessel auf die Kategorie. Ein Testschema, das vom echten
 /// abweicht, ist der Grund, warum das ON DELETE CASCADE aus Migration 7
@@ -1006,7 +1152,8 @@ pub(crate) const SCHEMA: &[&str] = &[
         description TEXT NOT NULL DEFAULT '',
         deleted_at TEXT DEFAULT NULL,
         board_order REAL NOT NULL DEFAULT 0,
-        type TEXT NOT NULL DEFAULT 'task'
+        type TEXT NOT NULL DEFAULT 'task',
+        recurrence TEXT DEFAULT NULL
     );",
     "CREATE TABLE todo_tags (
         todo_id INTEGER NOT NULL REFERENCES todos(id) ON DELETE CASCADE,
@@ -2578,5 +2725,183 @@ mod tests {
             map_category_fk_error(&pool, error).await,
             StoreError::Db(_)
         ));
+    }
+
+    // --- Wiederkehrende Aufgaben -------------------------------------------
+
+    /// Faellig weit in der Zukunft: dann haengt die naechste Faelligkeit nicht
+    /// am heutigen Datum der Testmaschine.
+    async fn recurring(pool: &Pool<Sqlite>) -> Todo {
+        category(pool, "Buero").await;
+        create_todo(
+            pool,
+            NewTodo {
+                title: "Timesheet",
+                due_date: Some("2999-01-04"),
+                category: Some("buero"),
+                description: Some("Stunden"),
+                todo_type: Some("story"),
+                tags: &["zeit".to_string()],
+                recurrence: Some("weekly"),
+            },
+        )
+        .await
+        .expect("create")
+    }
+
+    fn done() -> TodoUpdate {
+        TodoUpdate {
+            status: Some(STATUS_DONE.to_string()),
+            ..Default::default()
+        }
+    }
+
+    #[tokio::test]
+    async fn create_todo_stores_the_recurrence() {
+        let pool = setup().await;
+        let todo = recurring(&pool).await;
+        assert_eq!(todo.recurrence.as_deref(), Some("weekly"));
+        let listed = list_todos(&pool, None, None, None).await.expect("list");
+        assert_eq!(listed[0].recurrence.as_deref(), Some("weekly"));
+    }
+
+    #[tokio::test]
+    async fn create_todo_refuses_a_recurrence_without_due_date_or_unknown() {
+        let pool = setup().await;
+        let base = NewTodo {
+            title: "T",
+            recurrence: Some("weekly"),
+            ..Default::default()
+        };
+        let error = create_todo(&pool, base).await.expect_err("no due date");
+        expect_request_error(error, "due_date");
+
+        let error = create_todo(
+            &pool,
+            NewTodo {
+                due_date: Some("2026-12-01"),
+                recurrence: Some("hourly"),
+                ..base
+            },
+        )
+        .await
+        .expect_err("unknown value");
+        let message = expect_request_error(error, "hourly");
+        assert!(message.contains("daily, weekdays, weekly, monthly, yearly"), "{message}");
+        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM todos")
+            .fetch_one(&pool)
+            .await
+            .expect("count");
+        assert_eq!(count, 0);
+    }
+
+    #[tokio::test]
+    async fn an_unknown_stored_recurrence_reads_as_one_off() {
+        let pool = setup().await;
+        let id: i64 = sqlx::query_scalar(
+            "INSERT INTO todos (title, created_at, due_date, recurrence)
+             VALUES ('Alt', '2026-01-01T00:00:00.000Z', '2026-01-01', 'hourly') RETURNING id",
+        )
+        .fetch_one(&pool)
+        .await
+        .expect("insert");
+        assert_eq!(select_todo(&pool, id).await.expect("select").recurrence, None);
+    }
+
+    #[tokio::test]
+    async fn completing_a_recurring_todo_reports_its_follow_up() {
+        let pool = setup().await;
+        let todo = recurring(&pool).await;
+
+        let updated = update_todo_reporting(&pool, todo.id, done()).await.expect("update");
+
+        assert_eq!(updated.todo.status, STATUS_DONE);
+        assert_eq!(updated.todo.recurrence, None);
+        let follow_up = updated.follow_up.expect("a follow-up");
+        assert_ne!(follow_up.id, todo.id);
+        assert_eq!(follow_up.title, "Timesheet");
+        assert_eq!(follow_up.description, "Stunden");
+        assert_eq!(follow_up.r#type, "story");
+        assert_eq!(follow_up.status, "todo");
+        assert_eq!(follow_up.category_name.as_deref(), Some("Buero"));
+        assert_eq!(follow_up.tags, vec!["zeit"]);
+        assert_eq!(follow_up.due_date.as_deref(), Some("2999-01-11"));
+        assert_eq!(follow_up.recurrence.as_deref(), Some("weekly"));
+
+        // Wieder oeffnen und erneut erledigen: keine zweite Folgeaufgabe.
+        let reopen = TodoUpdate {
+            status: Some("todo".to_string()),
+            ..Default::default()
+        };
+        update_todo_reporting(&pool, todo.id, reopen).await.expect("reopen");
+        let again = update_todo_reporting(&pool, todo.id, done()).await.expect("again");
+        assert_eq!(again.follow_up, None);
+        assert_eq!(list_todos(&pool, None, None, None).await.expect("list").len(), 2);
+    }
+
+    #[tokio::test]
+    async fn the_follow_up_carries_tags_set_in_the_same_call() {
+        let pool = setup().await;
+        let todo = recurring(&pool).await;
+        let update = TodoUpdate {
+            tags: Some(vec!["neu".to_string()]),
+            ..done()
+        };
+        let updated = update_todo_reporting(&pool, todo.id, update).await.expect("update");
+        assert_eq!(updated.follow_up.expect("follow-up").tags, vec!["neu"]);
+    }
+
+    #[tokio::test]
+    async fn a_one_off_todo_has_no_follow_up() {
+        let pool = setup().await;
+        let todo = add_todo(&pool, "Einmal", Some("2026-12-01"), None, None, None)
+            .await
+            .expect("add");
+        let updated = update_todo_reporting(&pool, todo.id, done()).await.expect("update");
+        assert_eq!(updated.follow_up, None);
+    }
+
+    #[tokio::test]
+    async fn a_recurrence_needs_a_due_date_after_the_update() {
+        let pool = setup().await;
+        let plain = add_todo(&pool, "Ohne", None, None, None, None).await.expect("add");
+        let error = update_todo_reporting(
+            &pool,
+            plain.id,
+            TodoUpdate {
+                recurrence: Some(Some("daily".to_string())),
+                ..Default::default()
+            },
+        )
+        .await
+        .expect_err("no due date");
+        expect_request_error(error, "due_date");
+
+        let todo = recurring(&pool).await;
+        let error = update_todo_reporting(
+            &pool,
+            todo.id,
+            TodoUpdate {
+                due_date: Some(None),
+                ..Default::default()
+            },
+        )
+        .await
+        .expect_err("clearing the due date of a recurring todo");
+        expect_request_error(error, "clear_recurrence");
+        assert_eq!(
+            select_todo(&pool, todo.id).await.expect("select").due_date.as_deref(),
+            Some("2999-01-04"),
+            "nothing written"
+        );
+
+        let both = TodoUpdate {
+            due_date: Some(None),
+            recurrence: Some(None),
+            ..Default::default()
+        };
+        let cleared = update_todo_reporting(&pool, todo.id, both).await.expect("both cleared");
+        assert_eq!(cleared.todo.due_date, None);
+        assert_eq!(cleared.todo.recurrence, None);
     }
 }

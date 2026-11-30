@@ -1,5 +1,6 @@
 mod config_migration;
 mod mcp;
+mod recurrence;
 mod tags;
 
 use serde::{Deserialize, Serialize};
@@ -114,6 +115,79 @@ async fn set_todo_tags_tx(pool: &Pool<Sqlite>, id: i64, tags: &[String]) -> Resu
 async fn set_todo_tags(app: tauri::AppHandle, id: i64, tags: Vec<String>) -> Result<(), String> {
     let pool = loaded_pool(&app).await?;
     set_todo_tags_tx(&pool, id, &tags).await
+}
+
+/// Erledigt eine Aufgabe -- der einzige Weg, auf dem der SQL-Store der
+/// Oberflaeche "done" schreibt (`completeTodo` in src/todoStoreSql.ts). Eine
+/// Transaktion auf einer gehaltenen Verbindung, aus demselben Grund wie
+/// `replace_time_day_tx`: Status setzen, Folgeaufgabe anlegen, Tags kopieren
+/// und `recurrence` leeren gelingen zusammen oder gar nicht.
+///
+/// `board_order` `None` laesst den Platz stehen. Eine Folgeaufgabe entsteht
+/// nur beim Uebergang nach "done" (siehe `recurrence::spawn_follow_up`); ihre
+/// Id kommt zurueck. Eine unbekannte oder im Papierkorb liegende Id lehnt mit
+/// `Todo <id> not found` ab, derselben Meldung wie die Stores in src/.
+///
+/// Wer beim Erledigen noch etwas mitschreiben will (etwa einen
+/// Erledigt-Zeitpunkt), ergaenzt es hier in beiden UPDATEs und im
+/// localStorage-Store in `writeStatus`.
+async fn complete_todo_tx(
+    pool: &Pool<Sqlite>,
+    id: i64,
+    board_order: Option<f64>,
+    today: &str,
+) -> Result<Option<i64>, String> {
+    let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
+    // Erste Anweisung ist das UPDATE mit Papierkorb-Guard -- kein SELECT
+    // vorab, das ein Fenster zwischen Lesen und Schreiben oeffnete. Trifft es
+    // eine Zeile, war es ein Uebergang nach "done".
+    let completed = sqlx::query(
+        "UPDATE todos SET status = 'done', done = 1, board_order = COALESCE(?, board_order)
+         WHERE id = ? AND deleted_at IS NULL AND status <> 'done'",
+    )
+    .bind(board_order)
+    .bind(id)
+    .execute(&mut *tx)
+    .await
+    .map_err(|e| e.to_string())?
+    .rows_affected();
+
+    if completed == 0 {
+        // Schon erledigt oder gar nicht da. Erledigt bleibt erledigt, nur der
+        // Platz kann sich aendern; eine Folgeaufgabe entsteht nicht.
+        let touched = sqlx::query(
+            "UPDATE todos SET done = 1, board_order = COALESCE(?, board_order)
+             WHERE id = ? AND deleted_at IS NULL",
+        )
+        .bind(board_order)
+        .bind(id)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| e.to_string())?
+        .rows_affected();
+        if touched == 0 {
+            return Err(format!("Todo {id} not found"));
+        }
+        tx.commit().await.map_err(|e| e.to_string())?;
+        return Ok(None);
+    }
+
+    let follow_up = recurrence::spawn_follow_up(&mut tx, id, today)
+        .await
+        .map_err(|e| e.to_string())?;
+    tx.commit().await.map_err(|e| e.to_string())?;
+    Ok(follow_up)
+}
+
+#[tauri::command]
+async fn complete_todo(
+    app: tauri::AppHandle,
+    id: i64,
+    board_order: Option<f64>,
+    today: String,
+) -> Result<Option<i64>, String> {
+    let pool = loaded_pool(&app).await?;
+    complete_todo_tx(&pool, id, board_order, &today).await
 }
 
 /// Wird als Tauri-State gehalten, damit `RunEvent::ExitRequested` den
@@ -479,6 +553,17 @@ pub fn run() {
             CREATE INDEX IF NOT EXISTS idx_todo_tags_name ON todo_tags(name);",
             kind: MigrationKind::Up,
         },
+        // Wie oft sich eine Aufgabe wiederholt: "daily", "weekdays", "weekly",
+        // "monthly" oder "yearly"; NULL heisst einmalig. Kein CHECK-Constraint:
+        // gelesen wird ueber `toRecurrence` (src/types.ts), das Unbekanntes als
+        // einmalig nimmt, und geschrieben nur ueber die Oberflaeche und die
+        // MCP-Grenze, die beide pruefen. Bestandsaufgaben bleiben einmalig.
+        Migration {
+            version: 19,
+            description: "add_recurrence_to_todos",
+            sql: "ALTER TABLE todos ADD COLUMN recurrence TEXT DEFAULT NULL;",
+            kind: MigrationKind::Up,
+        },
     ];
 
     tauri::Builder::default()
@@ -494,7 +579,8 @@ pub fn run() {
             install_update,
             mcp_status,
             replace_time_day,
-            set_todo_tags
+            set_todo_tags,
+            complete_todo
         ])
         .setup(|app| {
             let cancel = tokio_util::sync::CancellationToken::new();
@@ -779,5 +865,175 @@ mod tests {
 
         assert!(result.is_err());
         assert_eq!(tag_names(&pool, id).await, vec!["alt"]);
+    }
+
+    /// Eine wiederkehrende Aufgabe mit Kategorie und zwei Tags, faellig am
+    /// 30.11.2026, woechentlich.
+    async fn insert_recurring(pool: &Pool<Sqlite>) -> i64 {
+        sqlx::query("INSERT INTO categories (id, name, color) VALUES (1, 'Buero', '#111111')")
+            .execute(pool)
+            .await
+            .expect("insert category");
+        let id: i64 = sqlx::query_scalar(
+            "INSERT INTO todos (title, description, type, created_at, due_date, category_id, recurrence, board_order)
+             VALUES ('Timesheet', 'Stunden', 'story', '2026-01-01T00:00:00.000Z', '2026-11-30', 1, 'weekly', 5)
+             RETURNING id",
+        )
+        .fetch_one(pool)
+        .await
+        .expect("insert todo");
+        set_todo_tags_tx(pool, id, &["zeit".to_string(), "buero".to_string()])
+            .await
+            .expect("tags");
+        id
+    }
+
+    async fn todo_count(pool: &Pool<Sqlite>) -> i64 {
+        sqlx::query_scalar("SELECT COUNT(*) FROM todos")
+            .fetch_one(pool)
+            .await
+            .expect("count")
+    }
+
+    type TodoState = (String, i64, Option<String>, f64);
+
+    async fn todo_state(pool: &Pool<Sqlite>, id: i64) -> TodoState {
+        sqlx::query_as("SELECT status, done, recurrence, board_order FROM todos WHERE id = ?")
+            .bind(id)
+            .fetch_one(pool)
+            .await
+            .expect("select todo")
+    }
+
+    #[tokio::test]
+    async fn completing_a_recurring_todo_creates_the_follow_up_with_its_tags() {
+        let pool = tag_pool().await;
+        let id = insert_recurring(&pool).await;
+
+        let follow_up = complete_todo_tx(&pool, id, None, "2026-11-30")
+            .await
+            .expect("complete")
+            .expect("a follow-up");
+
+        assert_eq!(
+            todo_state(&pool, id).await,
+            ("done".to_string(), 1, None, 5.0),
+            "done, recurrence gone, place kept"
+        );
+        let row: (String, String, String, String, Option<i64>, Option<String>, String, i64, f64) =
+            sqlx::query_as(
+                "SELECT title, description, type, status, category_id, due_date, recurrence, done, board_order
+                 FROM todos WHERE id = ?",
+            )
+            .bind(follow_up)
+            .fetch_one(&pool)
+            .await
+            .expect("follow-up row");
+        assert_eq!(
+            row,
+            (
+                "Timesheet".to_string(),
+                "Stunden".to_string(),
+                "story".to_string(),
+                "todo".to_string(),
+                Some(1),
+                Some("2026-12-07".to_string()),
+                "weekly".to_string(),
+                0,
+                0.0
+            )
+        );
+        assert_eq!(tag_names(&pool, follow_up).await, vec!["buero", "zeit"]);
+        assert_eq!(tag_names(&pool, id).await, vec!["buero", "zeit"], "the old one keeps its tags");
+    }
+
+    #[tokio::test]
+    async fn completing_from_the_board_sets_the_place() {
+        let pool = tag_pool().await;
+        let id = insert_todo(&pool, false).await;
+
+        let follow_up = complete_todo_tx(&pool, id, Some(2.5), "2026-11-30")
+            .await
+            .expect("complete");
+
+        assert_eq!(follow_up, None, "a one-off todo has no follow-up");
+        assert_eq!(todo_state(&pool, id).await, ("done".to_string(), 1, None, 2.5));
+    }
+
+    #[tokio::test]
+    async fn completing_twice_creates_only_one_follow_up() {
+        let pool = tag_pool().await;
+        let id = insert_recurring(&pool).await;
+
+        complete_todo_tx(&pool, id, None, "2026-11-30").await.expect("first");
+        // Wieder oeffnen und erneut erledigen: die Wiederholung ist weg.
+        sqlx::query("UPDATE todos SET status = 'todo', done = 0 WHERE id = ?")
+            .bind(id)
+            .execute(&pool)
+            .await
+            .expect("reopen");
+        let again = complete_todo_tx(&pool, id, None, "2026-11-30").await.expect("second");
+
+        assert_eq!(again, None);
+        assert_eq!(todo_count(&pool).await, 2);
+    }
+
+    #[tokio::test]
+    async fn completing_an_already_done_todo_creates_nothing() {
+        let pool = tag_pool().await;
+        let id = insert_recurring(&pool).await;
+        sqlx::query("UPDATE todos SET status = 'done', done = 1 WHERE id = ?")
+            .bind(id)
+            .execute(&pool)
+            .await
+            .expect("mark done");
+
+        let result = complete_todo_tx(&pool, id, Some(1.0), "2026-11-30").await.expect("ok");
+
+        assert_eq!(result, None);
+        assert_eq!(todo_count(&pool).await, 1);
+        assert_eq!(
+            todo_state(&pool, id).await,
+            ("done".to_string(), 1, Some("weekly".to_string()), 1.0)
+        );
+    }
+
+    #[tokio::test]
+    async fn completing_refuses_unknown_and_trashed_todos() {
+        let pool = tag_pool().await;
+        let trashed = insert_todo(&pool, true).await;
+
+        for id in [trashed, 999] {
+            let error = complete_todo_tx(&pool, id, None, "2026-11-30")
+                .await
+                .expect_err("not writable");
+            assert_eq!(error, format!("Todo {id} not found"));
+        }
+        assert_eq!(todo_state(&pool, trashed).await.0, "todo");
+    }
+
+    #[tokio::test]
+    async fn a_failure_while_copying_the_tags_leaves_everything_unchanged() {
+        let pool = tag_pool().await;
+        let id = insert_recurring(&pool).await;
+        // Bricht beim Kopieren der Tags ab -- nach dem Statuswechsel und dem
+        // INSERT der Folgeaufgabe, also mitten im Schreibvorgang.
+        sqlx::query(&format!(
+            "CREATE TRIGGER fail_on_copy BEFORE INSERT ON todo_tags
+             WHEN NEW.todo_id <> {id} BEGIN SELECT RAISE(ABORT, 'kaputt'); END;"
+        ))
+        .execute(&pool)
+        .await
+        .expect("trigger");
+
+        let result = complete_todo_tx(&pool, id, Some(9.0), "2026-11-30").await;
+
+        assert!(result.is_err());
+        assert_eq!(todo_count(&pool).await, 1, "no half-made follow-up");
+        assert_eq!(
+            todo_state(&pool, id).await,
+            ("todo".to_string(), 0, Some("weekly".to_string()), 5.0),
+            "the old todo is exactly as before"
+        );
     }
 }

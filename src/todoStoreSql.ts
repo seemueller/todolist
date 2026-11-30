@@ -19,14 +19,15 @@ import {
 } from "./types";
 import { invoke } from "@tauri-apps/api/core";
 import { getDb } from "./sqlClient";
-import { TodoStore, TodoFieldsPatch } from "./storeTypes";
+import { toDateKey } from "./timeSlots";
+import { TodoStore, TodoFieldsPatch, StatusResult } from "./storeTypes";
 
 // Die Tags kommen als JSON-Text einer Unterabfrage, nicht ueber einen JOIN:
 // ein JOIN auf todo_tags vervielfachte die Zeilen je Tag. json_group_array
 // liefert fuer eine Aufgabe ohne Tags "[]"; fromRow parst und sortiert.
 const TODO_COLUMNS = `
   t.id, t.title, t.description, t.done, t.status, t.type, t.created_at,
-  t.due_date, t.category_id, t.board_order,
+  t.due_date, t.category_id, t.board_order, t.recurrence,
   c.name AS category_name, c.color AS category_color,
   (SELECT json_group_array(tt.name) FROM todo_tags tt WHERE tt.todo_id = t.id) AS tags
 `;
@@ -113,6 +114,7 @@ async function updateTodoFields(id: number, patch: TodoFieldsPatch): Promise<Tod
   if (patch.type !== undefined) set("type", patch.type);
   if (patch.dueDate !== undefined) set("due_date", patch.dueDate);
   if (patch.categoryId !== undefined) set("category_id", patch.categoryId);
+  if (patch.recurrence !== undefined) set("recurrence", patch.recurrence);
 
   const db = await getDb();
   // Kein UPDATE ohne SET-Liste, das waere ein Syntaxfehler -- ein Patch nur
@@ -140,11 +142,37 @@ async function updateTodoFields(id: number, patch: TodoFieldsPatch): Promise<Tod
   return selectTodo(id);
 }
 
-function updateTodoStatus(id: number, status: TodoStatus): Promise<Todo> {
-  return updateColumn(id, "UPDATE todos SET status = $1, done = $2 WHERE id = $3", [
-    status,
-    status === "done" ? 1 : 0,
-  ]);
+/**
+ * Jedes Erledigen geht ueber den Tauri-Command `complete_todo`, auch ohne
+ * Wiederholung: Status setzen, `recurrence` leeren, Folgeaufgabe anlegen und
+ * Tags kopieren sind mehrere Anweisungen, und tauri-plugin-sql kennt keine
+ * Transaktion ueber mehrere Aufrufe (siehe AGENTS.md). Ein Pfad statt zweier,
+ * damit es keine Erledigt-Variante gibt, die die Folgeaufgabe vergisst.
+ *
+ * `order` null laesst den Platz der Karte stehen. "Heute" kommt von hier, aus
+ * der lokalen Uhr des Fensters -- dieselbe, nach der die Liste "heute faellig"
+ * entscheidet.
+ */
+async function completeTodo(id: number, order: number | null): Promise<StatusResult> {
+  let followUpId: number | null;
+  try {
+    followUpId = await invoke<number | null>("complete_todo", {
+      id,
+      boardOrder: order,
+      today: toDateKey(new Date()),
+    });
+  } catch (e) {
+    // invoke lehnt mit dem nackten String ab ("Todo <id> not found").
+    throw new Error(String(e));
+  }
+  const todo = await selectTodo(id);
+  if (followUpId === null || followUpId === undefined) return todo;
+  return { ...todo, followUp: await selectTodo(followUpId) };
+}
+
+function updateTodoStatus(id: number, status: TodoStatus): Promise<StatusResult> {
+  if (status === "done") return completeTodo(id, null);
+  return updateColumn(id, "UPDATE todos SET status = $1, done = $2 WHERE id = $3", [status, 0]);
 }
 
 function updateTodoBoardOrder(id: number, order: number): Promise<Todo> {
@@ -158,15 +186,16 @@ function updateTodoStatusAndOrder(
   id: number,
   status: TodoStatus,
   order: number
-): Promise<Todo> {
+): Promise<StatusResult> {
+  if (status === "done") return completeTodo(id, order);
   return updateColumn(
     id,
     "UPDATE todos SET status = $1, done = $2, board_order = $3 WHERE id = $4",
-    [status, status === "done" ? 1 : 0, order]
+    [status, 0, order]
   );
 }
 
-function toggleTodoDone(id: number, done: boolean): Promise<Todo> {
+function toggleTodoDone(id: number, done: boolean): Promise<StatusResult> {
   return updateTodoStatus(id, done ? "done" : "todo");
 }
 
