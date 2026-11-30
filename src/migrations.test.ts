@@ -13,9 +13,11 @@ function migrationVersions(): number[] {
 }
 
 describe("sql migrations", () => {
-  it("numbers migrations consecutively from 1 without duplicates", () => {
+  it("numbers migrations strictly ascending, without duplicates", () => {
+    // Luecken sind erlaubt: parallele Branches reservieren sich ihre Nummern.
     const versions = migrationVersions();
-    expect(versions).toEqual(versions.map((_, i) => i + 1));
+    expect(versions[0]).toBe(1);
+    expect(versions).toEqual([...new Set(versions)].sort((a, b) => a - b));
   });
 
   it("creates the tables the time tracking needs", () => {
