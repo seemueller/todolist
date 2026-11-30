@@ -20,9 +20,17 @@ vi.mock("./db", () => ({
   purgeDeletedBefore: (cutoff: string) => purgeDeletedBefore(cutoff),
 }));
 
+const runDailyBackup = vi.fn(() => Promise.resolve());
+
+vi.mock("./backupDb", () => ({
+  runDailyBackup: () => runDailyBackup(),
+}));
+
 describe("main", () => {
   beforeEach(() => {
     vi.resetModules();
+    runDailyBackup.mockReset();
+    runDailyBackup.mockResolvedValue(undefined);
     migrate.mockReset();
     render.mockReset();
     purgeDeletedBefore.mockReset();
@@ -126,6 +134,44 @@ describe("main", () => {
     await vi.waitFor(() => expect(render).toHaveBeenCalled());
 
     expect(consoleError).toHaveBeenCalledWith("purging the trash failed", expect.any(Error));
+
+    const appElement = render.mock.calls[0][0].props.children;
+    expect(appElement.props.migrationError).toBeNull();
+    consoleError.mockRestore();
+  });
+
+  it("starts the daily backup after the migration without waiting for it", async () => {
+    const order: string[] = [];
+    migrate.mockImplementation(() => {
+      order.push("migrate");
+      return Promise.resolve();
+    });
+    // Eine Sicherung, die nie fertig wird, darf den Start nicht aufhalten.
+    runDailyBackup.mockImplementation(() => {
+      order.push("backup");
+      return new Promise<void>(() => {});
+    });
+    render.mockImplementation(() => {
+      order.push("render");
+    });
+
+    await import("./main");
+    await vi.waitFor(() => expect(render).toHaveBeenCalled());
+
+    expect(order).toEqual(["migrate", "backup", "render"]);
+  });
+
+  it("still renders when the daily backup fails, and logs the failure", async () => {
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+    migrate.mockResolvedValue(undefined);
+    const failure = new Error("disk full");
+    runDailyBackup.mockRejectedValue(failure);
+
+    await import("./main");
+    await vi.waitFor(() => expect(render).toHaveBeenCalled());
+    await vi.waitFor(() =>
+      expect(consoleError).toHaveBeenCalledWith("daily backup failed", failure)
+    );
 
     const appElement = render.mock.calls[0][0].props.children;
     expect(appElement.props.migrationError).toBeNull();

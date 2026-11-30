@@ -1,6 +1,7 @@
 import { Category, TimeKind, Todo, TodoStatus, TodoType } from "./types";
 import { DaySlot } from "./timeSlots";
 import { TimeSettings, TimeSlotRecord } from "./timeTypes";
+import { BackupData } from "./backupFormat";
 
 /**
  * Was `updateTodoFields` aendern soll. Ein fehlendes Feld bleibt unveraendert;
@@ -223,4 +224,27 @@ export interface TimeStore {
   setBlockNote(date: string, slot: number, note: string): Promise<DaySlot[]>;
   /** Loescht einen ganzen Block. */
   clearBlock(date: string, startSlot: number, endSlot: number): Promise<DaySlot[]>;
+}
+
+/**
+ * Export und Import aller Daten (backupDb.ts). Eigene Schnittstelle statt je
+ * zwei Methoden an `TodoStore` und `TimeStore`: beide Operationen umfassen
+ * Aufgaben, Kategorien und Zeit zugleich. Das Format und seine Pruefung
+ * liegen in backupFormat.ts, nicht hier.
+ */
+export interface BackupStore {
+  /**
+   * Alles ausser Token und Oberflaechen-Vorlieben: Kategorien, Aufgaben samt
+   * Papierkorb (mit `deleted_at`) und Tags, alle Zeitbuchungen und die
+   * Zeit-Einstellungen. Jede Liste nach Id bzw. nach Datum und Slot sortiert,
+   * damit zwei Exporte desselben Stands gleich aussehen.
+   */
+  exportData(): Promise<BackupData>;
+  /**
+   * Ersetzt **alle** Daten durch `data`, ganz oder gar nicht. `data` kommt aus
+   * `parseBackup` und ist geprueft; Ids bleiben erhalten. Der MCP-Token
+   * (`app_settings`) bleibt unberuehrt. Der SQL-Store legt vorher eine
+   * Sicherung an und lehnt ab, wenn das scheitert.
+   */
+  importData(data: BackupData): Promise<void>;
 }
