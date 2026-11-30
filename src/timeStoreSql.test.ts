@@ -16,6 +16,7 @@ vi.mock("@tauri-apps/api/core", () => ({
 
 import { sqlTimeStore } from "./timeStoreSql";
 import { DEFAULT_SETTINGS } from "./timeTypes";
+import type { DaySlot } from "./timeSlots";
 
 describe("sqlTimeStore", () => {
   beforeEach(() => {
@@ -61,37 +62,71 @@ describe("sqlTimeStore", () => {
 
   it("replaces a day via the replace_time_day command", async () => {
     await sqlTimeStore.saveDay("2026-09-03", [
-      { slot: 36, category_id: 2, note: "Meeting" },
-      { slot: 37, category_id: 2, note: "" },
+      { slot: 36, category_id: 2, note: "Meeting", todo_id: 5 },
+      { slot: 37, category_id: 2, note: "", todo_id: null },
     ]);
 
     expect(invoke).toHaveBeenCalledTimes(1);
     expect(invoke).toHaveBeenCalledWith("replace_time_day", {
       date: "2026-09-03",
       slots: [
-        { slot: 36, category_id: 2, note: "Meeting" },
-        { slot: 37, category_id: 2, note: "" },
+        { slot: 36, category_id: 2, note: "Meeting", todo_id: 5 },
+        { slot: 37, category_id: 2, note: "", todo_id: null },
       ],
     });
   });
 
   it("resolves the database connection before invoking the command", async () => {
-    await sqlTimeStore.saveDay("2026-09-03", [{ slot: 36, category_id: 2, note: "" }]);
+    await sqlTimeStore.saveDay("2026-09-03", [
+      { slot: 36, category_id: 2, note: "", todo_id: null },
+    ]);
 
     expect(getDb).toHaveBeenCalled();
     expect(invoke).toHaveBeenCalled();
     expect(getDb.mock.invocationCallOrder[0]).toBeLessThan(invoke.mock.invocationCallOrder[0]);
   });
 
-  it("defaults a slot's note to an empty string when it carries none", async () => {
-    await sqlTimeStore.saveDay("2026-09-03", [
-      { slot: 36, category_id: 2 } as unknown as { slot: number; category_id: number; note: string },
-    ]);
+  it("defaults a slot's note to an empty string and its todo to null when it carries none", async () => {
+    await sqlTimeStore.saveDay("2026-09-03", [{ slot: 36, category_id: 2 } as unknown as DaySlot]);
 
     expect(invoke).toHaveBeenCalledWith("replace_time_day", {
       date: "2026-09-03",
-      slots: [{ slot: 36, category_id: 2, note: "" }],
+      slots: [{ slot: 36, category_id: 2, note: "", todo_id: null }],
     });
+  });
+
+  it("liest die Aufgabe eines Slots mit und macht aus einem fehlenden Wert null", async () => {
+    select.mockResolvedValue([
+      { slot: 36, category_id: 2, note: "", todo_id: 5 },
+      { slot: 37, category_id: 2, note: "", todo_id: null },
+    ]);
+    const slots = await sqlTimeStore.listSlots("2026-09-03");
+    expect(select.mock.calls[0][0]).toContain("todo_id");
+    expect(slots.map((s) => s.todo_id)).toEqual([5, null]);
+  });
+
+  it("setzt die Aufgabe eines Blocks und speichert den Tag ueber den Command", async () => {
+    select.mockResolvedValue([
+      { slot: 36, category_id: 2, note: "", todo_id: null },
+      { slot: 37, category_id: 2, note: "", todo_id: null },
+    ]);
+    const saved = await sqlTimeStore.setBlockTodo("2026-09-03", 37, 5);
+    expect(saved.map((s) => s.todo_id)).toEqual([5, 5]);
+    expect(invoke).toHaveBeenCalledWith("replace_time_day", {
+      date: "2026-09-03",
+      slots: [
+        { slot: 36, category_id: 2, note: "", todo_id: 5 },
+        { slot: 37, category_id: 2, note: "", todo_id: 5 },
+      ],
+    });
+  });
+
+  it("zaehlt die Viertelstunden einer Aufgabe in einer Abfrage", async () => {
+    select.mockResolvedValue([{ count: 9 }]);
+    await expect(sqlTimeStore.countTodoSlots(5)).resolves.toBe(9);
+    const [sql, params] = select.mock.calls[0];
+    expect(sql).toContain("WHERE todo_id = $1");
+    expect(params).toEqual([5]);
   });
 
   it("liest einen Zeitraum in einer Abfrage, nach Datum und Slot sortiert", async () => {

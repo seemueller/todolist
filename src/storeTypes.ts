@@ -221,6 +221,20 @@ export interface TimeStore {
   paintSlots(date: string, indices: number[], categoryId: number | null): Promise<DaySlot[]>;
   /** Setzt die Notiz des Blocks, in dem `slot` liegt. */
   setBlockNote(date: string, slot: number, note: string): Promise<DaySlot[]>;
+  /**
+   * Ordnet den Block, in dem `slot` liegt, der Aufgabe `todoId` zu; null nimmt
+   * die Zuordnung weg. Die Regel (Verschmelzen, Notiz) steht in `setBlockTodo`
+   * in timeSlots.ts. Ob es die Aufgabe gibt, prueft der Store nicht: eine
+   * Buchung darf auf eine geloeschte Aufgabe zeigen, sie ueberlebt sie ja auch.
+   * Die Auswahl in der Oberflaeche bietet ohnehin nur bestehende an.
+   */
+  setBlockTodo(date: string, slot: number, todoId: number | null): Promise<DaySlot[]>;
+  /**
+   * Anzahl aller gebuchten Viertelstunden mit dieser Aufgabe, ueber alle Tage.
+   * Eine eigene Abfrage statt `listRange` ueber alles, damit das Detailfenster
+   * nicht die ganze Historie laden muss.
+   */
+  countTodoSlots(todoId: number): Promise<number>;
   /** Loescht einen ganzen Block. */
   clearBlock(date: string, startSlot: number, endSlot: number): Promise<DaySlot[]>;
 }

@@ -10,6 +10,7 @@ import {
   dayHours,
   formatDateLabel,
   formatDayLabel,
+  formatBookedTime,
   formatDuration,
   formatMonthLabel,
   formatPercent,
@@ -20,6 +21,7 @@ import {
   monthDays,
   noteLabels,
   setBlockNote,
+  setBlockTodo,
   shareByCategory,
   startOfMonth,
   slotToLabel,
@@ -35,8 +37,8 @@ import {
 } from "./timeSlots";
 import type { TimeKind } from "./types";
 
-function slot(s: number, categoryId: number, note = ""): DaySlot {
-  return { slot: s, category_id: categoryId, note };
+function slot(s: number, categoryId: number, note = "", todoId: number | null = null): DaySlot {
+  return { slot: s, category_id: categoryId, note, todo_id: todoId };
 }
 
 describe("slotToLabel / timeToSlot", () => {
@@ -123,6 +125,44 @@ describe("applyPaint", () => {
   it("ignoriert Slots ausserhalb des Tages", () => {
     expect(applyPaint([], [-1, 96, 200], 7)).toEqual([]);
   });
+
+  it("gibt einem frisch gemalten Slot ohne Nachbarn keine Aufgabe", () => {
+    expect(applyPaint([], [36], 7)).toEqual([slot(36, 7, "", null)]);
+  });
+
+  it("vererbt die Aufgabe des linken Nachbarn samt Notiz", () => {
+    const result = applyPaint([slot(36, 7, "Login", 5)], [37, 38], 7);
+    expect(result).toEqual([slot(36, 7, "Login", 5), slot(37, 7, "Login", 5), slot(38, 7, "Login", 5)]);
+  });
+
+  it("vererbt die Aufgabe des rechten Nachbarn, wenn links keiner angrenzt", () => {
+    const result = applyPaint([slot(38, 7, "", 5)], [36, 37], 7);
+    expect(result.map((s) => s.todo_id)).toEqual([5, 5, 5]);
+  });
+
+  it("zieht beim Verbinden zweier Aufgaben-Bloecke die linke Aufgabe vor", () => {
+    const result = applyPaint([slot(36, 7, "", 5), slot(38, 7, "", 6)], [37], 7);
+    expect(result.map((s) => s.todo_id)).toEqual([5, 5, 6]);
+    expect(buildBlocks(result).map((b) => [b.startSlot, b.endSlot, b.todo_id])).toEqual([
+      [36, 38, 5],
+      [38, 39, 6],
+    ]);
+  });
+
+  it("vererbt keine Aufgabe ueber eine andere Kategorie hinweg", () => {
+    const result = applyPaint([slot(36, 9, "", 5)], [37], 7);
+    expect(result[1]).toEqual(slot(37, 7, "", null));
+  });
+
+  it("gibt einem uebermalten Slot die Aufgabe seines neuen Nachbarn, nicht seine alte", () => {
+    const result = applyPaint([slot(36, 7, "", 5), slot(37, 9, "", 8)], [37], 7);
+    expect(result).toEqual([slot(36, 7, "", 5), slot(37, 7, "", 5)]);
+  });
+
+  it("laesst die Aufgabe unberuehrter Slots beim Leeren stehen", () => {
+    const existing = [slot(36, 7, "", 5), slot(37, 7, "", 5), slot(38, 7, "", 5)];
+    expect(applyPaint(existing, [37], null)).toEqual([slot(36, 7, "", 5), slot(38, 7, "", 5)]);
+  });
 });
 
 describe("buildBlocks", () => {
@@ -133,7 +173,7 @@ describe("buildBlocks", () => {
   it("fasst zusammenhaengende Slots gleicher Kategorie zusammen", () => {
     const blocks = buildBlocks([slot(36, 7), slot(37, 7), slot(38, 7)]);
     expect(blocks).toEqual([
-      { startSlot: 36, endSlot: 39, category_id: 7, note: "", slotCount: 3 },
+      { startSlot: 36, endSlot: 39, category_id: 7, note: "", todo_id: null, slotCount: 3 },
     ]);
   });
 
@@ -153,6 +193,65 @@ describe("buildBlocks", () => {
   it("nimmt die erste nichtleere Notiz des Blocks", () => {
     const blocks = buildBlocks([slot(36, 7, ""), slot(37, 7, "Refactoring")]);
     expect(blocks[0].note).toBe("Refactoring");
+  });
+
+  it("trennt beim Wechsel der Aufgabe, auch bei gleicher Kategorie", () => {
+    const blocks = buildBlocks([slot(36, 7, "", 5), slot(37, 7, "", 6), slot(38, 7, "", null)]);
+    expect(blocks.map((b) => [b.startSlot, b.endSlot, b.todo_id])).toEqual([
+      [36, 37, 5],
+      [37, 38, 6],
+      [38, 39, null],
+    ]);
+  });
+
+  it("fasst Slots gleicher Kategorie und gleicher Aufgabe zusammen", () => {
+    const blocks = buildBlocks([slot(36, 7, "A", 5), slot(37, 7, "A", 5)]);
+    expect(blocks).toEqual([
+      { startSlot: 36, endSlot: 38, category_id: 7, note: "A", todo_id: 5, slotCount: 2 },
+    ]);
+  });
+});
+
+describe("setBlockTodo", () => {
+  it("ordnet alle Slots des Blocks der Aufgabe zu", () => {
+    const existing = [slot(36, 7), slot(37, 7), slot(50, 7)];
+    expect(setBlockTodo(existing, 37, 5)).toEqual([
+      slot(36, 7, "", 5),
+      slot(37, 7, "", 5),
+      slot(50, 7),
+    ]);
+  });
+
+  it("nimmt die Zuordnung mit null wieder weg", () => {
+    const existing = [slot(36, 7, "x", 5), slot(37, 7, "x", 5)];
+    expect(setBlockTodo(existing, 36, null)).toEqual([slot(36, 7, "x"), slot(37, 7, "x")]);
+  });
+
+  it("laesst alles unveraendert, wenn der Slot leer ist", () => {
+    const existing = [slot(36, 7)];
+    expect(setBlockTodo(existing, 80, 5)).toEqual(existing);
+  });
+
+  it("verschmilzt mit einem Nachbarn derselben Aufgabe und behaelt dessen erste Notiz", () => {
+    const existing = [slot(36, 7, "Vorher", 5), slot(37, 7, "Nachher", null)];
+    const result = setBlockTodo(existing, 37, 5);
+    expect(result).toEqual([slot(36, 7, "Vorher", 5), slot(37, 7, "Vorher", 5)]);
+    expect(buildBlocks(result)).toHaveLength(1);
+  });
+
+  it("trifft nur den Block der Aufgabe, nicht den Nachbarn mit anderer Aufgabe", () => {
+    const existing = [slot(36, 7, "", 5), slot(37, 7, "", 6)];
+    expect(setBlockTodo(existing, 37, null)).toEqual([slot(36, 7, "", 5), slot(37, 7)]);
+  });
+});
+
+describe("formatBookedTime", () => {
+  it("schreibt Stunden und Minuten aus", () => {
+    expect(formatBookedTime(0)).toBe("0 min");
+    expect(formatBookedTime(3)).toBe("45 min");
+    expect(formatBookedTime(4)).toBe("1 h");
+    expect(formatBookedTime(9)).toBe("2 h 15 min");
+    expect(formatBookedTime(41)).toBe("10 h 15 min");
   });
 });
 
@@ -404,46 +503,72 @@ describe("formatPercent", () => {
 });
 
 describe("noteLabels", () => {
-  function slots(from: number, to: number, categoryId: number, note: string): DaySlot[] {
+  function slots(
+    from: number,
+    to: number,
+    categoryId: number,
+    note: string,
+    todoId: number | null = null
+  ): DaySlot[] {
     const result: DaySlot[] = [];
     for (let index = from; index < to; index++) {
-      result.push({ slot: index, category_id: categoryId, note });
+      result.push({ slot: index, category_id: categoryId, note, todo_id: todoId });
     }
     return result;
   }
 
+  const titles: Record<number, string> = { 5: "Login reparieren" };
+  const noTitle = () => null;
+  const titleOf = (id: number) => titles[id] ?? null;
+
+  it("beschriftet einen Block ohne Notiz mit dem Titel seiner Aufgabe", () => {
+    expect(noteLabels(slots(36, 40, 1, "", 5), titleOf)).toEqual([
+      { startSlot: 36, endSlot: 40, note: "Login reparieren" },
+    ]);
+  });
+
+  it("zieht die Notiz dem Aufgabentitel vor", () => {
+    expect(noteLabels(slots(36, 40, 1, "Review", 5), titleOf)).toEqual([
+      { startSlot: 36, endSlot: 40, note: "Review" },
+    ]);
+  });
+
+  it("laesst einen Block ohne Notiz und ohne bekannten Titel aus", () => {
+    expect(noteLabels(slots(36, 40, 1, "", 99), titleOf)).toEqual([]);
+  });
+
   it("beschriftet einen Block innerhalb einer Stunde", () => {
     // 09:00-10:00, ganz in einer Stundenzeile.
-    expect(noteLabels(slots(36, 40, 1, "Ticket 4711"))).toEqual([
+    expect(noteLabels(slots(36, 40, 1, "Ticket 4711"), noTitle)).toEqual([
       { startSlot: 36, endSlot: 40, note: "Ticket 4711" },
     ]);
   });
 
   it("nimmt bei mehreren Stundenzeilen die breiteste", () => {
     // 09:30-11:30: zwei Viertel, dann vier, dann zwei.
-    expect(noteLabels(slots(38, 46, 1, "Workshop"))).toEqual([
+    expect(noteLabels(slots(38, 46, 1, "Workshop"), noTitle)).toEqual([
       { startSlot: 40, endSlot: 44, note: "Workshop" },
     ]);
   });
 
   it("nimmt bei gleich breiten Stundenzeilen die mit der Blockmitte", () => {
     // 09:30-10:30: zwei Viertel in jeder Stunde, die Mitte liegt bei 10:00.
-    expect(noteLabels(slots(38, 42, 1, "Jour fixe"))).toEqual([
+    expect(noteLabels(slots(38, 42, 1, "Jour fixe"), noTitle)).toEqual([
       { startSlot: 40, endSlot: 42, note: "Jour fixe" },
     ]);
   });
 
   it("laesst einen Block ohne Notiz aus", () => {
-    expect(noteLabels(slots(36, 40, 1, ""))).toEqual([]);
+    expect(noteLabels(slots(36, 40, 1, ""), noTitle)).toEqual([]);
   });
 
   it("laesst eine einzelne Viertelstunde aus, dort passt kein Text", () => {
-    expect(noteLabels(slots(36, 37, 1, "Kurz"))).toEqual([]);
+    expect(noteLabels(slots(36, 37, 1, "Kurz"), noTitle)).toEqual([]);
   });
 
   it("laesst einen Block aus, dessen breitestes Stueck nur ein Viertel ist", () => {
     // 09:45-10:15 -- zwei Viertelstunden, aber je eine pro Stundenzeile.
-    expect(noteLabels(slots(39, 41, 1, "Uebergang"))).toEqual([]);
+    expect(noteLabels(slots(39, 41, 1, "Uebergang"), noTitle)).toEqual([]);
   });
 
   it("beschriftet jeden Block eines Tages einzeln", () => {
@@ -451,7 +576,7 @@ describe("noteLabels", () => {
       ...slots(36, 38, 1, "Erstes"),
       ...slots(40, 42, 2, "Zweites"),
     ];
-    expect(noteLabels(day)).toEqual([
+    expect(noteLabels(day, noTitle)).toEqual([
       { startSlot: 36, endSlot: 38, note: "Erstes" },
       { startSlot: 40, endSlot: 42, note: "Zweites" },
     ]);
@@ -459,7 +584,7 @@ describe("noteLabels", () => {
 
   it("trennt zwei gleiche Kategorien mit einer Luecke dazwischen", () => {
     const day = [...slots(36, 38, 1, "Vormittag"), ...slots(40, 42, 1, "Vormittag")];
-    expect(noteLabels(day)).toEqual([
+    expect(noteLabels(day, noTitle)).toEqual([
       { startSlot: 36, endSlot: 38, note: "Vormittag" },
       { startSlot: 40, endSlot: 42, note: "Vormittag" },
     ]);

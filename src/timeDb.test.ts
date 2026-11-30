@@ -31,7 +31,7 @@ describe("timeDb backend selection", () => {
   it("uses the localStorage store outside Tauri", async () => {
     isTauri.mockReturnValue(false);
     const timeDb = await import("./timeDb");
-    await timeDb.saveDay("2026-09-03", [{ slot: 36, category_id: 2, note: "" }]);
+    await timeDb.saveDay("2026-09-03", [{ slot: 36, category_id: 2, note: "", todo_id: null }]);
     expect(localStorage.getItem("todolist_timeslots")).toContain("36");
     expect(getDb).not.toHaveBeenCalled();
     expect(invoke).not.toHaveBeenCalled();
@@ -40,11 +40,11 @@ describe("timeDb backend selection", () => {
   it("reicht listRange an den localStorage-Store durch", async () => {
     isTauri.mockReturnValue(false);
     const timeDb = await import("./timeDb");
-    await timeDb.saveDay("2026-09-03", [{ slot: 36, category_id: 2, note: "" }]);
+    await timeDb.saveDay("2026-09-03", [{ slot: 36, category_id: 2, note: "", todo_id: null }]);
 
     const records = await timeDb.listRange("2026-09-01", "2026-09-30");
 
-    expect(records).toEqual([{ date: "2026-09-03", slot: 36, category_id: 2, note: "" }]);
+    expect(records).toEqual([{ date: "2026-09-03", slot: 36, category_id: 2, note: "", todo_id: null }]);
     expect(select).not.toHaveBeenCalled();
   });
 
@@ -65,10 +65,10 @@ describe("timeDb backend selection", () => {
   it("uses the SQLite store inside Tauri", async () => {
     isTauri.mockReturnValue(true);
     const timeDb = await import("./timeDb");
-    await timeDb.saveDay("2026-09-03", [{ slot: 36, category_id: 2, note: "" }]);
+    await timeDb.saveDay("2026-09-03", [{ slot: 36, category_id: 2, note: "", todo_id: null }]);
     expect(invoke).toHaveBeenCalledWith("replace_time_day", {
       date: "2026-09-03",
-      slots: [{ slot: 36, category_id: 2, note: "" }],
+      slots: [{ slot: 36, category_id: 2, note: "", todo_id: null }],
     });
     expect(localStorage.getItem("todolist_timeslots")).toBeNull();
   });
