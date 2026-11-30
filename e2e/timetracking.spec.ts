@@ -183,6 +183,37 @@ test.describe("Zeiterfassung", () => {
     await expect(page.locator(".time-note-input")).toHaveValue("Refactoring");
   });
 
+  test("ordnet einen Block einer Aufgabe zu und zeigt die Zeit im Detailfenster", async ({
+    page,
+  }) => {
+    await addCategory(page, "Alpha");
+    await page.getByPlaceholder(/Was steht an/i).fill("Login reparieren");
+    await page.getByRole("button", { name: /Aufgabe hinzufügen/i }).click();
+    await expect(page.getByText("Login reparieren")).toBeVisible();
+
+    await openTimeView(page);
+    await cell(page, 0, 9, 0).click();
+    await cell(page, 0, 9, 1).click();
+    await expect(page.getByText("09:00–09:30")).toBeVisible();
+
+    await page.locator(".time-todo-select").selectOption({ label: "Login reparieren" });
+
+    // Ohne Notiz steht der Aufgabentitel im Raster und als Vorschlag im Notizfeld.
+    await expect(page.locator(".time-note-label")).toHaveText("Login reparieren");
+    await expect(page.locator(".time-note-input")).toHaveAttribute(
+      "placeholder",
+      "Login reparieren"
+    );
+
+    await page.reload();
+    await openTimeView(page);
+    await expect(page.locator(".time-todo-select option:checked")).toHaveText("Login reparieren");
+
+    await page.getByRole("button", { name: /Zur Ansicht Liste wechseln/i }).click();
+    await page.getByText("Login reparieren").dblclick();
+    await expect(page.locator(".todo-modal-booked")).toHaveText("Gebucht: 30 min");
+  });
+
   test("blättert Wochen und hält die Buchungen je Woche getrennt", async ({ page }) => {
     await addCategory(page, "Alpha");
     await openTimeView(page);

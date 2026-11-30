@@ -195,8 +195,9 @@ describe("migrateLocalStorage", () => {
     const slotCall = execute.mock.calls.find((c) => String(c[0]).includes("INSERT OR IGNORE INTO time_slots"));
     expect(slotCall).toBeDefined();
     const params = slotCall![1] as unknown[];
-    // date, slot, category_id, note -- category_id rewritten to the surviving id (1)
-    expect(params).toEqual(["2026-01-05", 3, 1, ""]);
+    // date, slot, category_id, note, todo_id -- category_id rewritten to the
+    // surviving id (1); a slot from before migration 18 has no todo.
+    expect(params).toEqual(["2026-01-05", 3, 1, "", null]);
   });
 
   it("resolves a category that already existed in the database under a different id", async () => {
@@ -235,7 +236,7 @@ describe("migrateLocalStorage", () => {
     const slotCall = execute.mock.calls.find((c) => String(c[0]).includes("INSERT OR IGNORE INTO time_slots"));
     expect(slotCall).toBeDefined();
     const slotParams = slotCall![1] as unknown[];
-    expect(slotParams).toEqual(["2026-01-05", 3, 1, ""]);
+    expect(slotParams).toEqual(["2026-01-05", 3, 1, "", null]);
   });
 
   it("still resolves a category that was renamed between two migration attempts", async () => {
@@ -254,7 +255,27 @@ describe("migrateLocalStorage", () => {
       String(c[0]).includes("INSERT OR IGNORE INTO time_slots")
     );
     expect(slotCall).toBeDefined();
-    expect(slotCall![1]).toEqual(["2026-01-05", 3, 555, "Termin"]);
+    expect(slotCall![1]).toEqual(["2026-01-05", 3, 555, "Termin", null]);
+  });
+
+  it("carries a slot's todo over and turns a broken one into null", async () => {
+    set(CATEGORIES_KEY, [{ id: 555, name: "Kunde", color: "#333", created_at: "2026-01-01" }]);
+    set(SLOTS_KEY, [
+      { date: "2026-01-05", slot: 3, category_id: 555, note: "", todo_id: 10 },
+      { date: "2026-01-05", slot: 4, category_id: 555, note: "", todo_id: "zehn" },
+    ]);
+    select.mockResolvedValue([{ id: 555, name: "Kunde" }]);
+
+    await migrateLocalStorage();
+
+    const slotCalls = execute.mock.calls.filter((c) =>
+      String(c[0]).includes("INSERT OR IGNORE INTO time_slots")
+    );
+    expect(String(slotCalls[0][0])).toContain("todo_id");
+    expect(slotCalls.map((c) => c[1])).toEqual([
+      ["2026-01-05", 3, 555, "", 10],
+      ["2026-01-05", 4, 555, "", null],
+    ]);
   });
 
   it("skips a slot whose category does not exist at all", async () => {

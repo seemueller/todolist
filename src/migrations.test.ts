@@ -13,9 +13,17 @@ function migrationVersions(): number[] {
 }
 
 describe("sql migrations", () => {
-  it("numbers migrations consecutively from 1 without duplicates", () => {
+  // Parallel entwickelte Zweige reservieren ihre Versionsnummer vorab, darum
+  // darf zwischen zwei Migrationen eine Luecke stehen, bis der andere Zweig
+  // gemergt ist (Migration 18 kam vor 17). Was nie passieren darf: eine
+  // doppelte Nummer oder eine, die kleiner ist als ihr Vorgaenger -- dann
+  // liefe eine Migration auf bestehenden Installationen nie.
+  it("numbers migrations from 1 strictly ascending without duplicates", () => {
     const versions = migrationVersions();
-    expect(versions).toEqual(versions.map((_, i) => i + 1));
+    expect(versions[0]).toBe(1);
+    for (let i = 1; i < versions.length; i++) {
+      expect(versions[i]).toBeGreaterThan(versions[i - 1]);
+    }
   });
 
   it("creates the tables the time tracking needs", () => {
@@ -68,5 +76,12 @@ describe("sql migrations", () => {
     expect(source).toContain("add_todo_tags");
     expect(source).toContain("CREATE TABLE IF NOT EXISTS todo_tags");
     expect(source).toContain("REFERENCES todos(id) ON DELETE CASCADE");
+  });
+
+  it("gives time_slots a todo_id column without a foreign key (migration 18)", () => {
+    expect(source).toContain("add_todo_id_to_time_slots");
+    expect(source).toContain("ALTER TABLE time_slots ADD COLUMN todo_id INTEGER DEFAULT NULL;");
+    expect(source).not.toMatch(/todo_id INTEGER DEFAULT NULL REFERENCES/);
+    expect(migrationVersions()).toContain(18);
   });
 });

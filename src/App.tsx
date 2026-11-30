@@ -1389,6 +1389,7 @@ function App({ migrationError = null }: AppProps) {
         {viewMode === "time" && (
           <TimeTrackingView
             categories={categories}
+            todos={todos}
             onManageCategories={() => setShowCategoryManager(true)}
           />
         )}

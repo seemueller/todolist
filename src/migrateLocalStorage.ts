@@ -193,10 +193,13 @@ export async function migrateLocalStorage(): Promise<void> {
     const categoryId = resolveCategory(slot.category_id);
     if (categoryId === null) continue; // Kategorie existiert nicht (mehr) -> Slot ueberspringen.
     const note = typeof slot.note === "string" ? slot.note : "";
+    // Slots aus der Zeit vor Migration 18 kennen keine Aufgabe. Die Id wird
+    // unveraendert uebernommen: die Todos oben behalten ihre localStorage-Id.
+    const todoId = typeof slot.todo_id === "number" ? slot.todo_id : null;
 
     await db.execute(
-      "INSERT OR IGNORE INTO time_slots (date, slot, category_id, note) VALUES ($1, $2, $3, $4)",
-      [slot.date, slot.slot, categoryId, note]
+      "INSERT OR IGNORE INTO time_slots (date, slot, category_id, note, todo_id) VALUES ($1, $2, $3, $4, $5)",
+      [slot.date, slot.slot, categoryId, note, todoId]
     );
   }
 

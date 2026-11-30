@@ -1,11 +1,12 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { TimeTrackingView } from "./TimeTrackingView";
-import type { Category } from "./types";
+import type { Category, Todo } from "./types";
 import {
   applyPaint,
   formatDayLabel,
   setBlockNote,
+  setBlockTodo,
   startOfWeek,
   toDateKey,
   weekDays,
@@ -40,6 +41,11 @@ vi.mock("./timeDb", () => ({
     store.set(date, next);
     return Promise.resolve(next);
   },
+  setBlockTodo: (date: string, slot: number, todoId: number | null) => {
+    const next = setBlockTodo(store.get(date) ?? [], slot, todoId);
+    store.set(date, next);
+    return Promise.resolve(next);
+  },
   clearBlock: (date: string, startSlot: number, endSlot: number) => {
     const indices: number[] = [];
     for (let s = startSlot; s < endSlot; s++) indices.push(s);
@@ -48,6 +54,32 @@ vi.mock("./timeDb", () => ({
     return Promise.resolve(next);
   },
 }));
+
+// Der Papierkorb, den die Ansicht selbst nachlaedt, um Titel geloeschter
+// Aufgaben zu kennen.
+let trashed: Todo[] = [];
+vi.mock("./db", () => ({
+  listDeletedTodos: () => Promise.resolve(trashed),
+}));
+
+function todo(id: number, title: string, overrides: Partial<Todo> = {}): Todo {
+  return {
+    id,
+    title,
+    description: "",
+    done: false,
+    status: "todo",
+    type: "task",
+    tags: [],
+    created_at: "2026-11-01T10:00:00.000Z",
+    due_date: null,
+    category_id: null,
+    category_name: null,
+    category_color: null,
+    board_order: 0,
+    ...overrides,
+  };
+}
 
 // Pro Test umschaltbar: ausserhalb von Tauri darf sich die Ansicht gar nicht
 // erst auf Ereignisse anmelden -- darauf baut die Playwright-Suite im Browser.
@@ -94,6 +126,7 @@ function renderView(props: Partial<Parameters<typeof TimeTrackingView>[0]> = {})
   return render(
     <TimeTrackingView
       categories={categories}
+      todos={props.todos ?? []}
       onManageCategories={props.onManageCategories ?? (() => {})}
       {...props}
     />
@@ -154,6 +187,7 @@ describe("TimeTrackingView", () => {
     vi.clearAllMocks();
     handlers.clear();
     insideTauri = true;
+    trashed = [];
   });
 
   it("zeigt fuenf Arbeitstage von 6 bis 22 Uhr", async () => {
@@ -480,7 +514,7 @@ describe("TimeTrackingView", () => {
 
       // Was der MCP-Server geschrieben haette: eine Viertelstunde, die die
       // Ansicht beim Mount noch nicht gesehen hat.
-      store.set(MO, [{ slot: 36, category_id: 7, note: "" }]);
+      store.set(MO, [{ slot: 36, category_id: 7, note: "", todo_id: null }]);
       await act(async () => {
         emit("todolist:data-changed");
       });
@@ -518,14 +552,14 @@ describe("TimeTrackingView", () => {
     /** Vier Viertelstunden Alpha und vier Viertelstunden Daily am Montag. */
     function seedMixedMonday() {
       store.set(MO, [
-        { slot: 36, category_id: 7, note: "" },
-        { slot: 37, category_id: 7, note: "" },
-        { slot: 38, category_id: 7, note: "" },
-        { slot: 39, category_id: 7, note: "" },
-        { slot: 44, category_id: 9, note: "" },
-        { slot: 45, category_id: 9, note: "" },
-        { slot: 46, category_id: 9, note: "" },
-        { slot: 47, category_id: 9, note: "" },
+        { slot: 36, category_id: 7, note: "", todo_id: null },
+        { slot: 37, category_id: 7, note: "", todo_id: null },
+        { slot: 38, category_id: 7, note: "", todo_id: null },
+        { slot: 39, category_id: 7, note: "", todo_id: null },
+        { slot: 44, category_id: 9, note: "", todo_id: null },
+        { slot: 45, category_id: 9, note: "", todo_id: null },
+        { slot: 46, category_id: 9, note: "", todo_id: null },
+        { slot: 47, category_id: 9, note: "", todo_id: null },
       ]);
     }
 
@@ -570,7 +604,7 @@ describe("TimeTrackingView", () => {
     });
 
     it("zaehlt eine geloeschte Kategorie als Arbeitszeit", async () => {
-      store.set(MO, [{ slot: 36, category_id: 99, note: "" }]);
+      store.set(MO, [{ slot: 36, category_id: 99, note: "", todo_id: null }]);
       renderView({ categories: mixedCategories });
 
       expect(await screen.findByText("= 0:15")).toBeInTheDocument();
@@ -592,7 +626,7 @@ describe("TimeTrackingView", () => {
     function seedBlock(day: string, from: number, to: number, note: string, categoryId = 7) {
       const slots: DaySlot[] = [];
       for (let index = from; index < to; index++) {
-        slots.push({ slot: index, category_id: categoryId, note });
+        slots.push({ slot: index, category_id: categoryId, note, todo_id: null });
       }
       store.set(day, slots);
     }
@@ -688,6 +722,112 @@ describe("TimeTrackingView", () => {
       );
 
       await waitFor(() => expect(gridNotes()).toEqual([]));
+    });
+  });
+
+  describe("Aufgabe eines Blocks", () => {
+    const todos = [
+      todo(1, "Zebra-Ticket", { category_id: 9 }),
+      todo(2, "Login reparieren", { category_id: 7 }),
+      todo(3, "Fertiges", { category_id: 7, status: "done", done: true }),
+    ];
+
+    function todoSelect(start: string): HTMLSelectElement {
+      return screen.getByRole("combobox", { name: `Aufgabe für ${at(MO, start)}` });
+    }
+
+    function seed(slots: [number, number, string, number | null][]) {
+      store.set(
+        MO,
+        slots.map(([slot, category_id, note, todo_id]) => ({ slot, category_id, note, todo_id }))
+      );
+    }
+
+    it("ordnet einem Block eine Aufgabe zu und speichert sie an jedem Slot", async () => {
+      seed([
+        [36, 7, "", null],
+        [37, 7, "", null],
+      ]);
+      renderView({ todos });
+      await screen.findByText("09:00–09:30");
+
+      fireEvent.change(todoSelect("09:00"), { target: { value: "2" } });
+
+      await waitFor(() => expect(todoSelect("09:00").value).toBe("2"));
+      expect(store.get(MO)?.map((s) => s.todo_id)).toEqual([2, 2]);
+    });
+
+    it("nimmt die Zuordnung mit Keine Aufgabe wieder weg", async () => {
+      seed([[36, 7, "", 2]]);
+      renderView({ todos });
+      await screen.findByText("09:00–09:15");
+      expect(todoSelect("09:00").value).toBe("2");
+
+      fireEvent.change(todoSelect("09:00"), { target: { value: "" } });
+
+      await waitFor(() => expect(store.get(MO)?.[0].todo_id).toBeNull());
+    });
+
+    it("bietet zuerst die offenen Aufgaben der Block-Kategorie an, erledigte nicht", async () => {
+      seed([[36, 7, "", null]]);
+      renderView({ todos });
+      await screen.findByText("09:00–09:15");
+
+      const labels = [...todoSelect("09:00").querySelectorAll("option")].map((o) => o.textContent);
+      expect(labels).toEqual(["Keine Aufgabe", "Login reparieren", "Zebra-Ticket"]);
+      const groups = [...todoSelect("09:00").querySelectorAll("optgroup")].map((g) => g.label);
+      expect(groups).toEqual(["Alpha", "Andere Aufgaben"]);
+    });
+
+    it("trennt zwei Aufgaben in derselben Kategorie in zwei Bloecke", async () => {
+      seed([
+        [36, 7, "", 1],
+        [37, 7, "", 2],
+      ]);
+      renderView({ todos });
+
+      expect(await screen.findByText("09:00–09:15")).toBeInTheDocument();
+      expect(screen.getByText("09:15–09:30")).toBeInTheDocument();
+    });
+
+    it("schlaegt ohne Notiz den Aufgabentitel vor und zeigt ihn im Raster", async () => {
+      seed([
+        [36, 7, "", 2],
+        [37, 7, "", 2],
+      ]);
+      renderView({ todos });
+
+      const note = await screen.findByRole("textbox", { name: `Notiz für ${at(MO, "09:00")}` });
+      expect(note).toHaveValue("");
+      expect(note).toHaveAttribute("placeholder", "Login reparieren");
+      await waitFor(() =>
+        expect(document.querySelector(".time-note-label")?.textContent).toBe("Login reparieren")
+      );
+    });
+
+    it("zeigt eine erledigte zugeordnete Aufgabe als gewaehlte Option", async () => {
+      seed([[36, 7, "", 3]]);
+      renderView({ todos });
+      await screen.findByText("09:00–09:15");
+
+      const select = todoSelect("09:00");
+      expect(select.value).toBe("3");
+      expect(select.selectedOptions[0].textContent).toBe("Fertiges (erledigt)");
+    });
+
+    it("nennt eine Aufgabe aus dem Papierkorb beim Titel und eine geloeschte so", async () => {
+      trashed = [todo(8, "Altlast", { category_id: 7 })];
+      seed([
+        [36, 7, "", 8],
+        [40, 7, "", 99],
+      ]);
+      renderView({ todos });
+      await screen.findByText("09:00–09:15");
+
+      await waitFor(() =>
+        expect(todoSelect("09:00").selectedOptions[0].textContent).toBe("Altlast (Papierkorb)")
+      );
+      expect(todoSelect("10:00").selectedOptions[0].textContent).toBe("Gelöschte Aufgabe");
     });
   });
 });

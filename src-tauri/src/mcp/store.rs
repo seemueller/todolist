@@ -181,6 +181,12 @@ pub struct WeekSlot {
     /// die Wochenansicht beschriftet sie mit "Geloeschte Kategorie".
     pub category_name: Option<String>,
     pub note: String,
+    /// Die Aufgabe, auf die gebucht ist, oder `None`.
+    pub todo_id: Option<i64>,
+    /// Titel der Aufgabe, auch wenn sie im Papierkorb liegt. `None` ohne
+    /// Aufgabe und fuer eine endgueltig geloeschte -- die `todo_id` bleibt dann
+    /// stehen, die Buchung ueberlebt ihre Aufgabe (Migration 18).
+    pub todo_title: Option<String>,
 }
 
 /// Summe je Kategorie ueber die Woche.
@@ -216,6 +222,8 @@ pub struct Booking {
     pub category_id: i64,
     pub category_name: String,
     pub note: String,
+    pub todo_id: Option<i64>,
+    pub todo_title: Option<String>,
 }
 
 // --- Pruefungen -------------------------------------------------------------
@@ -827,6 +835,8 @@ struct WeekSlotRow {
     category_id: i64,
     category_name: Option<String>,
     note: String,
+    todo_id: Option<i64>,
+    todo_title: Option<String>,
 }
 
 /// Eine Woche Zeitbuchungen samt Summen je Kategorie.
@@ -848,8 +858,11 @@ pub async fn week_time(pool: &Pool<Sqlite>, day: &str) -> Result<WeekTime, Store
     .await?;
 
     let rows: Vec<WeekSlotRow> = sqlx::query_as(
-        "SELECT s.date, s.slot, s.category_id, c.name AS category_name, s.note
-         FROM time_slots s LEFT JOIN categories c ON c.id = s.category_id
+        "SELECT s.date, s.slot, s.category_id, c.name AS category_name, s.note,
+                s.todo_id, t.title AS todo_title
+         FROM time_slots s
+         LEFT JOIN categories c ON c.id = s.category_id
+         LEFT JOIN todos t ON t.id = s.todo_id
          WHERE s.date >= ? AND s.date <= date(?, '+6 days')
          ORDER BY s.date ASC, s.slot ASC",
     )
@@ -867,6 +880,8 @@ pub async fn week_time(pool: &Pool<Sqlite>, day: &str) -> Result<WeekTime, Store
             category_id: row.category_id,
             category_name: row.category_name,
             note: row.note,
+            todo_id: row.todo_id,
+            todo_title: row.todo_title,
         })
         .collect();
 
@@ -920,6 +935,11 @@ pub async fn week_time(pool: &Pool<Sqlite>, day: &str) -> Result<WeekTime, Store
 ///
 /// Der ganze Lauf geht in eine einzige Transaktion, so wie `replace_time_day_tx`
 /// in lib.rs: ein Fehler in der Mitte laesst den Tag unveraendert.
+///
+/// `todo_id` ordnet den Lauf einer Aufgabe zu, und zwar jedem Slot -- dasselbe
+/// Speichermodell wie bei der Notiz. Eine unbekannte Id und eine Aufgabe im
+/// Papierkorb sind Anfragefehler (`resolve_bookable_todo`); eine erledigte
+/// Aufgabe ist erlaubt, Zeit auf Erledigtes nachzutragen ist normal.
 pub async fn book_time(
     pool: &Pool<Sqlite>,
     date: &str,
@@ -927,6 +947,7 @@ pub async fn book_time(
     to_slot: i64,
     category: &str,
     note: Option<&str>,
+    todo_id: Option<i64>,
 ) -> Result<Booking, StoreError> {
     let date = check_date(date)?;
     if from_slot < 0 || to_slot > SLOTS_PER_DAY {
@@ -941,6 +962,10 @@ pub async fn book_time(
     }
     let category = resolve_category(pool, category).await?;
     let note = note.unwrap_or_default().to_string();
+    let todo_title = match todo_id {
+        Some(id) => Some(resolve_bookable_todo(pool, id).await?),
+        None => None,
+    };
 
     let mut tx = pool.begin().await?;
     sqlx::query("DELETE FROM time_slots WHERE date = ? AND slot >= ? AND slot < ?")
@@ -950,13 +975,16 @@ pub async fn book_time(
         .execute(&mut *tx)
         .await?;
     for slot in from_slot..to_slot {
-        sqlx::query("INSERT INTO time_slots (date, slot, category_id, note) VALUES (?, ?, ?, ?)")
-            .bind(&date)
-            .bind(slot)
-            .bind(category.id)
-            .bind(&note)
-            .execute(&mut *tx)
-            .await?;
+        sqlx::query(
+            "INSERT INTO time_slots (date, slot, category_id, note, todo_id) VALUES (?, ?, ?, ?, ?)",
+        )
+        .bind(&date)
+        .bind(slot)
+        .bind(category.id)
+        .bind(&note)
+        .bind(todo_id)
+        .execute(&mut *tx)
+        .await?;
     }
     tx.commit().await?;
 
@@ -970,10 +998,36 @@ pub async fn book_time(
         category_id: category.id,
         category_name: category.name,
         note,
+        todo_id,
+        todo_title,
     })
 }
 
-/// Muss dem echten Schema nach Migration 16 entsprechen -- insbesondere
+/// Der Titel der Aufgabe, auf die gebucht werden soll. Eine unbekannte Id und
+/// eine Aufgabe im Papierkorb sind Anfragefehler, die sagen, was stattdessen
+/// geht -- der Aufrufer soll daraus lernen koennen, nicht nur scheitern.
+async fn resolve_bookable_todo(pool: &Pool<Sqlite>, id: i64) -> Result<String, StoreError> {
+    let row: Option<(String, Option<String>)> =
+        sqlx::query_as("SELECT title, deleted_at FROM todos WHERE id = ?")
+            .bind(id)
+            .fetch_optional(pool)
+            .await?;
+    match row {
+        Some((title, None)) => Ok(title),
+        Some((title, Some(_))) => bad_request(format!(
+            "Die Aufgabe {id} {} liegt im Papierkorb. Auf sie kann nicht gebucht werden, \
+             solange sie nicht in der App wiederhergestellt ist; ohne \"todo_id\" wird ohne \
+             Aufgabe gebucht.",
+            quoted(&title)
+        )),
+        None => bad_request(format!(
+            "Es gibt keine Aufgabe mit der Id {id}. \"list_todos\" nennt die vorhandenen \
+             Aufgaben samt Id; ohne \"todo_id\" wird ohne Aufgabe gebucht."
+        )),
+    }
+}
+
+/// Muss dem echten Schema nach Migration 18 entsprechen -- insbesondere
 /// `categories.name` mit `UNIQUE COLLATE NOCASE` und `time_slots` OHNE
 /// Fremdschluessel auf die Kategorie. Ein Testschema, das vom echten
 /// abweicht, ist der Grund, warum das ON DELETE CASCADE aus Migration 7
@@ -1019,8 +1073,10 @@ pub(crate) const SCHEMA: &[&str] = &[
         slot INTEGER NOT NULL,
         category_id INTEGER NOT NULL,
         note TEXT NOT NULL DEFAULT '',
+        todo_id INTEGER DEFAULT NULL,
         PRIMARY KEY (date, slot)
     );",
+    "CREATE INDEX idx_time_slots_todo_id ON time_slots(todo_id);",
     "CREATE TABLE time_settings (
         id INTEGER PRIMARY KEY CHECK (id = 1),
         target_slots_per_day INTEGER NOT NULL DEFAULT 32,
@@ -1763,14 +1819,14 @@ mod tests {
         let intern = category(&pool, "Intern").await;
 
         // Montag 2026-09-07 bis Sonntag 2026-09-13.
-        book_time(&pool, "2026-09-07", 36, 40, "Kundenprojekt", Some("Sprint"))
+        book_time(&pool, "2026-09-07", 36, 40, "Kundenprojekt", Some("Sprint"), None)
             .await
             .expect("book");
-        book_time(&pool, "2026-09-08", 36, 38, "Intern", None)
+        book_time(&pool, "2026-09-08", 36, 38, "Intern", None, None)
             .await
             .expect("book");
         // Ausserhalb der Woche und darf nicht auftauchen.
-        book_time(&pool, "2026-09-14", 36, 44, "Intern", None)
+        book_time(&pool, "2026-09-14", 36, 44, "Intern", None, None)
             .await
             .expect("book");
 
@@ -1803,7 +1859,7 @@ mod tests {
     async fn week_time_normalises_any_day_to_its_monday() {
         let pool = setup().await;
         category(&pool, "Intern").await;
-        book_time(&pool, "2026-09-07", 36, 37, "Intern", None)
+        book_time(&pool, "2026-09-07", 36, 37, "Intern", None, None)
             .await
             .expect("book");
 
@@ -1820,7 +1876,7 @@ mod tests {
     async fn week_time_labels_a_deleted_category_as_unknown() {
         let pool = setup().await;
         let id = category(&pool, "Intern").await;
-        book_time(&pool, "2026-09-07", 36, 37, "Intern", None)
+        book_time(&pool, "2026-09-07", 36, 37, "Intern", None, None)
             .await
             .expect("book");
         sqlx::query("DELETE FROM categories WHERE id = ?")
@@ -1854,6 +1910,155 @@ mod tests {
         );
     }
 
+    // --- book_time mit Aufgabe ---------------------------------------------
+
+    async fn todo_row(pool: &Pool<Sqlite>, title: &str, deleted: bool) -> i64 {
+        sqlx::query_scalar(
+            "INSERT INTO todos (title, created_at, deleted_at)
+             VALUES (?, '2026-01-01T00:00:00.000Z', ?) RETURNING id",
+        )
+        .bind(title)
+        .bind(if deleted { Some("2026-01-02T00:00:00.000Z") } else { None })
+        .fetch_one(pool)
+        .await
+        .expect("insert todo")
+    }
+
+    #[tokio::test]
+    async fn book_time_writes_the_todo_on_each_slot_and_names_it() {
+        let pool = setup().await;
+        category(&pool, "Intern").await;
+        let todo = todo_row(&pool, "Login reparieren", false).await;
+
+        let booking = book_time(&pool, "2026-09-07", 36, 38, "Intern", None, Some(todo))
+            .await
+            .expect("book");
+
+        assert_eq!(booking.todo_id, Some(todo));
+        assert_eq!(booking.todo_title.as_deref(), Some("Login reparieren"));
+        let stored: Vec<Option<i64>> =
+            sqlx::query_scalar("SELECT todo_id FROM time_slots WHERE date = ? ORDER BY slot")
+                .bind("2026-09-07")
+                .fetch_all(&pool)
+                .await
+                .expect("read slots");
+        assert_eq!(stored, vec![Some(todo), Some(todo)]);
+    }
+
+    #[tokio::test]
+    async fn book_time_without_a_todo_books_without_one() {
+        let pool = setup().await;
+        category(&pool, "Intern").await;
+        let booking = book_time(&pool, "2026-09-07", 36, 37, "Intern", None, None)
+            .await
+            .expect("book");
+        assert_eq!(booking.todo_id, None);
+        assert_eq!(booking.todo_title, None);
+    }
+
+    #[tokio::test]
+    async fn book_time_refuses_an_unknown_todo_and_writes_nothing() {
+        let pool = setup().await;
+        category(&pool, "Intern").await;
+        let message = expect_request_error(
+            book_time(&pool, "2026-09-07", 36, 40, "Intern", None, Some(4711))
+                .await
+                .expect_err("unknown todo"),
+            "4711",
+        );
+        assert!(message.contains("list_todos"), "names the way out: {message}");
+        let count = sqlx::query_scalar::<_, i64>("SELECT count(*) FROM time_slots")
+            .fetch_one(&pool)
+            .await
+            .expect("count");
+        assert_eq!(count, 0);
+    }
+
+    #[tokio::test]
+    async fn book_time_refuses_a_todo_in_the_trash() {
+        let pool = setup().await;
+        category(&pool, "Intern").await;
+        let todo = todo_row(&pool, "Altlast", true).await;
+        let message = expect_request_error(
+            book_time(&pool, "2026-09-07", 36, 40, "Intern", None, Some(todo))
+                .await
+                .expect_err("trash"),
+            "Papierkorb",
+        );
+        assert!(message.contains("Altlast"), "names the todo: {message}");
+    }
+
+    #[tokio::test]
+    async fn book_time_accepts_a_done_todo() {
+        let pool = setup().await;
+        category(&pool, "Intern").await;
+        let todo = todo_row(&pool, "Erledigt", false).await;
+        sqlx::query("UPDATE todos SET status = 'done', done = 1 WHERE id = ?")
+            .bind(todo)
+            .execute(&pool)
+            .await
+            .expect("mark done");
+        book_time(&pool, "2026-09-07", 36, 37, "Intern", None, Some(todo))
+            .await
+            .expect("booking time on a done todo is fine");
+    }
+
+    #[tokio::test]
+    async fn week_time_names_the_todo_of_each_slot_even_in_the_trash_or_gone() {
+        let pool = setup().await;
+        category(&pool, "Intern").await;
+        let live = todo_row(&pool, "Lebt", false).await;
+        let trashed = todo_row(&pool, "Papierkorb", false).await;
+        let purged = todo_row(&pool, "Weg", false).await;
+        book_time(&pool, "2026-09-07", 36, 37, "Intern", None, Some(live))
+            .await
+            .expect("book");
+        book_time(&pool, "2026-09-07", 37, 38, "Intern", None, Some(trashed))
+            .await
+            .expect("book");
+        book_time(&pool, "2026-09-07", 38, 39, "Intern", None, Some(purged))
+            .await
+            .expect("book");
+        book_time(&pool, "2026-09-07", 39, 40, "Intern", None, None)
+            .await
+            .expect("book");
+        delete_todo(&pool, trashed).await.expect("to the trash");
+        // Endgueltig loeschen: die Buchung bleibt, nur der Titel ist weg.
+        sqlx::query("DELETE FROM todos WHERE id = ?")
+            .bind(purged)
+            .execute(&pool)
+            .await
+            .expect("purge");
+
+        let week = week_time(&pool, "2026-09-07").await.expect("week");
+        let todos: Vec<(Option<i64>, Option<&str>)> = week
+            .slots
+            .iter()
+            .map(|s| (s.todo_id, s.todo_title.as_deref()))
+            .collect();
+        assert_eq!(
+            todos,
+            vec![
+                (Some(live), Some("Lebt")),
+                (Some(trashed), Some("Papierkorb")),
+                (Some(purged), None),
+                (None, None),
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn schema_has_the_todo_id_index_of_migration_18() {
+        let pool = setup().await;
+        let index: Option<String> = sqlx::query_scalar(
+            "SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'idx_time_slots_todo_id'",
+        )
+        .fetch_optional(&pool)
+        .await
+        .expect("read schema");
+        assert!(index.is_some());
+    }
+
     // --- book_time ----------------------------------------------------------
 
     #[tokio::test]
@@ -1861,7 +2066,7 @@ mod tests {
         let pool = setup().await;
         let id = category(&pool, "Kundenprojekt").await;
 
-        let booking = book_time(&pool, "2026-09-07", 36, 40, "Kundenprojekt", Some("Sprint"))
+        let booking = book_time(&pool, "2026-09-07", 36, 40, "Kundenprojekt", Some("Sprint"), None)
             .await
             .expect("book");
 
@@ -1899,10 +2104,10 @@ mod tests {
         let kunde = category(&pool, "Kundenprojekt").await;
         let intern = category(&pool, "Intern").await;
 
-        book_time(&pool, "2026-09-07", 36, 44, "Kundenprojekt", Some("Sprint"))
+        book_time(&pool, "2026-09-07", 36, 44, "Kundenprojekt", Some("Sprint"), None)
             .await
             .expect("book");
-        book_time(&pool, "2026-09-07", 38, 40, "Intern", Some("Jour fixe"))
+        book_time(&pool, "2026-09-07", 38, 40, "Intern", Some("Jour fixe"), None)
             .await
             .expect("rebook");
 
@@ -1934,7 +2139,7 @@ mod tests {
         let pool = setup().await;
 
         expect_request_error(
-            book_time(&pool, "2026-09-07", 36, 40, "Gibtsnicht", None)
+            book_time(&pool, "2026-09-07", 36, 40, "Gibtsnicht", None, None)
                 .await
                 .expect_err("unknown category"),
             "Gibtsnicht",
@@ -1954,31 +2159,31 @@ mod tests {
         category(&pool, "Intern").await;
 
         expect_request_error(
-            book_time(&pool, "2026-09-07", 40, 36, "Intern", None)
+            book_time(&pool, "2026-09-07", 40, 36, "Intern", None, None)
                 .await
                 .expect_err("backwards"),
             "10:00",
         );
         expect_request_error(
-            book_time(&pool, "2026-09-07", 36, 36, "Intern", None)
+            book_time(&pool, "2026-09-07", 36, 36, "Intern", None, None)
                 .await
                 .expect_err("empty"),
             "09:00",
         );
         expect_request_error(
-            book_time(&pool, "2026-09-07", -1, 40, "Intern", None)
+            book_time(&pool, "2026-09-07", -1, 40, "Intern", None, None)
                 .await
                 .expect_err("out of range"),
             "Tages",
         );
         expect_request_error(
-            book_time(&pool, "2026-09-07", 36, 97, "Intern", None)
+            book_time(&pool, "2026-09-07", 36, 97, "Intern", None, None)
                 .await
                 .expect_err("out of range"),
             "Tages",
         );
         expect_request_error(
-            book_time(&pool, "07.09.2026", 36, 40, "Intern", None)
+            book_time(&pool, "07.09.2026", 36, 40, "Intern", None, None)
                 .await
                 .expect_err("bad date"),
             "07.09.2026",

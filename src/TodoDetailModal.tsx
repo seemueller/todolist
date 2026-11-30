@@ -1,7 +1,7 @@
 // Detail-Fenster einer Aufgabe: Titel, Beschreibung, Typ, Faelligkeit,
-// Kategorie und Tags. Die Beschreibung hat zwei Zustaende: gelesen
-// wird sie als gesetztes Markdown (`src/ui/Markdown.tsx`), geschrieben im
-// Textfeld daneben -- der Knopf ueber dem Feld schaltet um. Eigene Datei, weil
+// Kategorie und Tags, dazu die auf die Aufgabe gebuchte Zeit (nur lesend).
+// Die Beschreibung hat zwei Zustaende: gelesen wird sie als gesetztes Markdown
+// (`src/ui/Markdown.tsx`), geschrieben im Textfeld daneben -- der Knopf ueber dem Feld schaltet um. Eigene Datei, weil
 // App.tsx schon zu gross ist, um noch ein Formular mit eigenem Entwurfszustand
 // aufzunehmen.
 //
@@ -10,13 +10,15 @@
 // der Zeile. Gesichert wird ueber `onSave` mit genau den Feldern, die sich
 // geaendert haben; ein unveraendertes Fenster schliesst ohne Schreibvorgang.
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { KeyboardEvent } from "react";
 import { Category, Todo, draftTags, normalizeTags, type TodoType } from "./types";
 import type { TodoFieldsPatch } from "./storeTypes";
 import { toggleChecklistItem } from "./markdown";
 import { loadTodoModalSize, saveTodoModalSize } from "./listPrefs";
 import { TagInput } from "./TagInput";
+import { countTodoSlots } from "./timeDb";
+import { formatBookedTime } from "./timeSlots";
 import {
   CategorySelect,
   IconButton,
@@ -79,6 +81,22 @@ export function TodoDetailModal({
   // Domaenendatum -- dieselbe Begruendung wie beim Statusfilter der Liste.
   const [size] = useState(loadTodoModalSize);
   const [openedEmpty] = useState(todo.description.trim() === "");
+  // Gebuchte Viertelstunden dieser Aufgabe, null solange noch geladen wird.
+  // Einmal beim Oeffnen gelesen -- gebucht wird in der Zeit-Ansicht, nicht
+  // waehrend das Fenster offen ist.
+  const [bookedSlots, setBookedSlots] = useState<number | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    countTodoSlots(todo.id)
+      .then((count) => {
+        if (active) setBookedSlots(count);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [todo.id]);
   const [editingDescription, setEditingDescription] = useState(openedEmpty);
 
   /**
@@ -287,6 +305,12 @@ export function TodoDetailModal({
             onDraftChange={setTagDraft}
           />
         </div>
+
+        {bookedSlots !== null && (
+          <p className="todo-modal-booked">
+            Gebucht: <strong>{formatBookedTime(bookedSlots)}</strong>
+          </p>
+        )}
 
         {error && <p className="todo-modal-error">{error}</p>}
       </div>

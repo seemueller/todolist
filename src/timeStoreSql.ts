@@ -2,7 +2,13 @@
 // ein Tag wird immer komplett ersetzt, die Fachlogik bleibt in timeSlots.ts.
 
 import { invoke } from "@tauri-apps/api/core";
-import { DaySlot, applyPaint, clampTarget, setBlockNote as setNoteOnBlock } from "./timeSlots";
+import {
+  DaySlot,
+  applyPaint,
+  clampTarget,
+  setBlockNote as setNoteOnBlock,
+  setBlockTodo as setTodoOnBlock,
+} from "./timeSlots";
 import { TimeSettings, DEFAULT_SETTINGS, TimeSlotRecord } from "./timeTypes";
 import { TimeStore } from "./storeTypes";
 import { getDb } from "./sqlClient";
@@ -16,6 +22,7 @@ interface SlotRow {
   slot: number;
   category_id: number;
   note: string;
+  todo_id: number | null;
 }
 
 async function getSettings(): Promise<TimeSettings> {
@@ -48,16 +55,21 @@ async function saveSettings(settings: TimeSettings): Promise<TimeSettings> {
 async function listSlots(date: string): Promise<DaySlot[]> {
   const db = await getDb();
   const rows = await db.select<SlotRow[]>(
-    "SELECT slot, category_id, note FROM time_slots WHERE date = $1 ORDER BY slot ASC",
+    "SELECT slot, category_id, note, todo_id FROM time_slots WHERE date = $1 ORDER BY slot ASC",
     [date]
   );
-  return rows.map((row) => ({ slot: row.slot, category_id: row.category_id, note: row.note }));
+  return rows.map((row) => ({
+    slot: row.slot,
+    category_id: row.category_id,
+    note: row.note,
+    todo_id: row.todo_id ?? null,
+  }));
 }
 
 async function listRange(from: string, to: string): Promise<TimeSlotRecord[]> {
   const db = await getDb();
   return db.select<TimeSlotRecord[]>(
-    `SELECT date, slot, category_id, note FROM time_slots
+    `SELECT date, slot, category_id, note, todo_id FROM time_slots
      WHERE date >= $1 AND date <= $2
      ORDER BY date ASC, slot ASC`,
     [from, to]
@@ -77,7 +89,12 @@ async function saveDay(date: string, slots: DaySlot[]): Promise<DaySlot[]> {
   await getDb();
   await invoke("replace_time_day", {
     date,
-    slots: slots.map((s) => ({ slot: s.slot, category_id: s.category_id, note: s.note ?? "" })),
+    slots: slots.map((s) => ({
+      slot: s.slot,
+      category_id: s.category_id,
+      note: s.note ?? "",
+      todo_id: s.todo_id ?? null,
+    })),
   });
   return slots;
 }
@@ -96,6 +113,24 @@ async function setBlockNote(date: string, slot: number, note: string): Promise<D
   return saveDay(date, setNoteOnBlock(current, slot, note));
 }
 
+async function setBlockTodo(
+  date: string,
+  slot: number,
+  todoId: number | null
+): Promise<DaySlot[]> {
+  const current = await listSlots(date);
+  return saveDay(date, setTodoOnBlock(current, slot, todoId));
+}
+
+async function countTodoSlots(todoId: number): Promise<number> {
+  const db = await getDb();
+  const rows = await db.select<{ count: number }[]>(
+    "SELECT COUNT(*) AS count FROM time_slots WHERE todo_id = $1",
+    [todoId]
+  );
+  return Number(rows[0]?.count ?? 0);
+}
+
 function clearBlock(date: string, startSlot: number, endSlot: number): Promise<DaySlot[]> {
   const indices: number[] = [];
   for (let slot = startSlot; slot < endSlot; slot++) indices.push(slot);
@@ -110,5 +145,7 @@ export const sqlTimeStore: TimeStore = {
   saveDay,
   paintSlots,
   setBlockNote,
+  setBlockTodo,
+  countTodoSlots,
   clearBlock,
 };

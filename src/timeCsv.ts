@@ -17,6 +17,9 @@ export const CSV_HEADER = [
   "Kategorie",
   "Art",
   "Notiz",
+  // Am Ende statt neben der Notiz: Auswertungen, die ueber Spaltenpositionen
+  // arbeiten, bleiben heil.
+  "Aufgabe",
 ] as const;
 
 // Deutsche Werte, weil die Datei fuer Excel in deutscher Einstellung gebaut ist
@@ -34,7 +37,7 @@ export const CSV_BOM = "﻿";
 
 // Excel und LibreOffice werten eine Zelle als Formel, wenn sie mit = + - @ oder
 // einem Tabulator/Wagenruecklauf beginnt -- auch in einer eingefassten Zelle. Da
-// Notiz und Kategoriename frei formuliert sind (die Notiz auch ueber MCP von einem
+// Notiz, Kategoriename und Aufgabentitel frei formuliert sind (die Notiz auch ueber MCP von einem
 // fremden Prozess), wird ein solcher Anfang mit einem vorangestellten Apostroph
 // neutralisiert. Der Apostroph zwingt die Tabellenkalkulation zu Text.
 const FORMULA_LEAD = /^[=+\-@\t\r]/;
@@ -53,7 +56,8 @@ function blockRow(
   date: string,
   block: TimeBlock,
   categoryName: (id: number) => string,
-  kindOf: (id: number) => TimeKind
+  kindOf: (id: number) => TimeKind,
+  todoTitle: (id: number) => string
 ): string[] {
   return [
     date,
@@ -64,23 +68,29 @@ function blockRow(
     categoryName(block.category_id),
     KIND_LABELS[kindOf(block.category_id)],
     block.note,
+    block.todo_id === null ? "" : todoTitle(block.todo_id),
   ];
 }
 
 /**
  * Baut den CSV-Text einer Woche: eine Zeile je Block, Tage in der uebergebenen
  * Reihenfolge, Bloecke chronologisch. Tage ohne Buchung erzeugen keine Zeile.
+ *
+ * `todoTitle` benennt die Aufgabe eines Blocks, auch eine geloeschte; ein Block
+ * ohne Aufgabe bekommt eine leere Zelle. Wie `kindOf` ein Pflichtparameter
+ * ohne Vorgabe -- eine still leere Spalte faellt in keinem Test auf.
  */
 export function buildCsv(
   days: string[],
   slotsByDay: Record<string, DaySlot[]>,
   categoryName: (id: number) => string,
-  kindOf: (id: number) => TimeKind
+  kindOf: (id: number) => TimeKind,
+  todoTitle: (id: number) => string
 ): string {
   const rows: string[][] = [[...CSV_HEADER]];
   for (const day of days) {
     for (const block of buildBlocks(slotsByDay[day] ?? [])) {
-      rows.push(blockRow(day, block, categoryName, kindOf));
+      rows.push(blockRow(day, block, categoryName, kindOf, todoTitle));
     }
   }
   return CSV_BOM + rows.map((row) => row.map(escapeField).join(SEPARATOR)).join(NEWLINE) + NEWLINE;

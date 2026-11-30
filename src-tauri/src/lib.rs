@@ -24,11 +24,16 @@ struct UpdateCheckResponse {
 /// gilt nur fuer die Top-Level-Argumentnamen eines Commands (hier `date`/`slots`),
 /// nicht fuer Felder innerhalb eines Struct-Arguments. Das Frontend schickt bereits
 /// `category_id`, das passt ohne `rename_all` exakt auf dieses Feld.
+///
+/// `todo_id` ist optional mit `serde(default)`: ein Aufrufer, der das Feld nicht
+/// kennt, bucht weiter ohne Aufgabe, statt am Deserialisieren zu scheitern.
 #[derive(Deserialize)]
 struct TimeSlotInput {
     slot: i64,
     category_id: i64,
     note: String,
+    #[serde(default)]
+    todo_id: Option<i64>,
 }
 
 /// Ersetzt den kompletten Tagesstand in einer einzigen echten Transaktion auf
@@ -51,12 +56,13 @@ async fn replace_time_day_tx(
 
     for slot in slots {
         sqlx::query(
-            "INSERT INTO time_slots (date, slot, category_id, note) VALUES (?, ?, ?, ?)",
+            "INSERT INTO time_slots (date, slot, category_id, note, todo_id) VALUES (?, ?, ?, ?, ?)",
         )
         .bind(date)
         .bind(slot.slot)
         .bind(slot.category_id)
         .bind(&slot.note)
+        .bind(slot.todo_id)
         .execute(&mut *tx)
         .await?;
     }
@@ -479,6 +485,21 @@ pub fn run() {
             CREATE INDEX IF NOT EXISTS idx_todo_tags_name ON todo_tags(name);",
             kind: MigrationKind::Up,
         },
+        // Eine Zeitbuchung kann einer Aufgabe gehoeren. Bewusst KEIN
+        // Fremdschluessel, aus demselben Grund wie bei Migration 9: sqlx setzt
+        // `foreign_keys = ON`, ein ON DELETE CASCADE risse beim endgueltigen
+        // Loeschen einer Aufgabe ihre gebuchte Zeit mit, und ON DELETE SET NULL
+        // vergaesse die Zuordnung still. Die Buchung ueberlebt ihre Aufgabe; die
+        // Oberflaeche nennt sie dann "Geloeschte Aufgabe". Der Index traegt die
+        // Summe je Aufgabe im Detailfenster (`countTodoSlots`). Die Version 17
+        // gehoert einem parallel entwickelten Zweig.
+        Migration {
+            version: 18,
+            description: "add_todo_id_to_time_slots",
+            sql: "ALTER TABLE time_slots ADD COLUMN todo_id INTEGER DEFAULT NULL;
+            CREATE INDEX IF NOT EXISTS idx_time_slots_todo_id ON time_slots(todo_id);",
+            kind: MigrationKind::Up,
+        },
     ];
 
     tauri::Builder::default()
@@ -521,15 +542,16 @@ mod tests {
     use super::*;
     use sqlx::SqlitePool;
 
-    /// Muss dem echten Schema nach Migration 9 entsprechen -- insbesondere ohne
-    /// `REFERENCES categories(id)`. Solange hier ein anderes Schema stand als in
-    /// der Migration, konnte kein Rust-Test das ON DELETE CASCADE bemerken, das
-    /// Migration 7 mitbrachte.
+    /// Muss dem echten Schema nach Migration 18 entsprechen -- insbesondere ohne
+    /// `REFERENCES categories(id)` und ohne Fremdschluessel auf `todos`. Solange
+    /// hier ein anderes Schema stand als in der Migration, konnte kein Rust-Test
+    /// das ON DELETE CASCADE bemerken, das Migration 7 mitbrachte.
     const TIME_SLOTS_SCHEMA: &str = "CREATE TABLE time_slots (
         date TEXT NOT NULL,
         slot INTEGER NOT NULL,
         category_id INTEGER NOT NULL,
         note TEXT NOT NULL DEFAULT '',
+        todo_id INTEGER DEFAULT NULL,
         PRIMARY KEY (date, slot)
     );";
 
@@ -577,7 +599,75 @@ mod tests {
             slot,
             category_id,
             note: note.to_string(),
+            todo_id: None,
         }
+    }
+
+    fn todo_slot(slot: i64, category_id: i64, todo_id: i64) -> TimeSlotInput {
+        TimeSlotInput {
+            slot,
+            category_id,
+            note: String::new(),
+            todo_id: Some(todo_id),
+        }
+    }
+
+    async fn day_todos(pool: &Pool<Sqlite>, date: &str) -> Vec<(i64, Option<i64>)> {
+        sqlx::query_as::<_, (i64, Option<i64>)>(
+            "SELECT slot, todo_id FROM time_slots WHERE date = ? ORDER BY slot",
+        )
+        .bind(date)
+        .fetch_all(pool)
+        .await
+        .expect("select day todos")
+    }
+
+    #[tokio::test]
+    async fn replacing_a_day_stores_the_todo_of_each_slot() {
+        let pool = setup().await;
+
+        replace_time_day_tx(
+            &pool,
+            "2026-09-03",
+            &[todo_slot(32, 1, 7), todo_slot(33, 1, 7), slot(34, 1, "")],
+        )
+        .await
+        .expect("replace should succeed");
+
+        assert_eq!(
+            day_todos(&pool, "2026-09-03").await,
+            vec![(32, Some(7)), (33, Some(7)), (34, None)]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_failed_replace_keeps_the_todos_of_the_original_day() {
+        let pool = setup().await;
+        replace_time_day_tx(&pool, "2026-09-03", &[todo_slot(32, 1, 7)])
+            .await
+            .expect("initial replace should succeed");
+
+        let result = replace_time_day_tx(
+            &pool,
+            "2026-09-03",
+            &[todo_slot(40, 2, 8), todo_slot(40, 2, 8)],
+        )
+        .await;
+        assert!(result.is_err(), "duplicate slot should fail the replace");
+
+        assert_eq!(day_todos(&pool, "2026-09-03").await, vec![(32, Some(7))]);
+    }
+
+    #[test]
+    fn a_slot_without_a_todo_field_deserializes_to_none() {
+        let input: TimeSlotInput =
+            serde_json::from_str(r#"{"slot": 3, "category_id": 1, "note": ""}"#)
+                .expect("an old payload must still deserialize");
+        assert_eq!(input.todo_id, None);
+        let with: TimeSlotInput =
+            serde_json::from_str(r#"{"slot": 3, "category_id": 1, "note": "", "todo_id": 9}"#)
+                .expect("payload with todo");
+        assert_eq!(with.todo_id, Some(9));
     }
 
     #[test]

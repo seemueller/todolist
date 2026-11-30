@@ -59,9 +59,26 @@ describe("localTodoStore", () => {
     // Kategorie". Der Desktop-Build muss das seit Migration 9 genauso tun.
     const day = await localTimeStore.listSlots("2026-09-03");
     expect(day).toEqual([
-      { slot: 32, category_id: cat.id, note: "Meeting" },
-      { slot: 33, category_id: cat.id, note: "Meeting" },
+      { slot: 32, category_id: cat.id, note: "Meeting", todo_id: null },
+      { slot: 33, category_id: cat.id, note: "Meeting", todo_id: null },
     ]);
+  });
+
+  it("keeps time bookings and their todo_id when the todo is purged", async () => {
+    const cat = await localTodoStore.addCategory("Kunde", "#a78bfa");
+    const todo = await localTodoStore.addTodo("Login", null, cat.id);
+    await localTimeStore.paintSlots("2026-09-03", [32, 33], cat.id);
+    await localTimeStore.setBlockTodo("2026-09-03", 32, todo.id);
+
+    await localTodoStore.deleteTodo(todo.id);
+    await localTodoStore.purgeTodo(todo.id);
+
+    // Wie bei der Kategorie: die Buchung ueberlebt ihre Aufgabe, die Ansicht
+    // nennt sie "Geloeschte Aufgabe". Migration 18 hat darum keinen
+    // Fremdschluessel.
+    const day = await localTimeStore.listSlots("2026-09-03");
+    expect(day.map((s) => s.todo_id)).toEqual([todo.id, todo.id]);
+    expect(await localTimeStore.countTodoSlots(todo.id)).toBe(2);
   });
 
   it("sorts categories the way German readers expect", async () => {
