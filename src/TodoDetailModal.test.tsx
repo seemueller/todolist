@@ -4,6 +4,12 @@ import { TodoDetailModal } from "./TodoDetailModal";
 import { Category, Todo } from "./types";
 import { TODO_MODAL_SIZE_KEY } from "./listPrefs";
 
+// Die gebuchte Zeit kommt aus dem Zeit-Speicher; hier je Test einstellbar.
+const countTodoSlots = vi.fn((_id: number) => Promise.resolve(0));
+vi.mock("./timeDb", () => ({
+  countTodoSlots: (id: number) => countTodoSlots(id),
+}));
+
 const categories: Category[] = [
   { id: 1, name: "Arbeit", color: "#7cc3f7", created_at: "2026-01-01T00:00:00.000Z", time_kind: "internal" },
 ];
@@ -441,5 +447,33 @@ describe("TodoDetailModal tags", () => {
     fireEvent.change(field, { target: { value: "frontend" } });
     fireEvent.keyDown(field, { key: "Enter", ctrlKey: true });
     await waitFor(() => expect(onSave).toHaveBeenCalledWith(7, { tags: ["frontend"] }));
+  });
+});
+
+describe("TodoDetailModal — gebuchte Zeit", () => {
+  beforeEach(() => {
+    localStorage.clear();
+    countTodoSlots.mockReset();
+  });
+
+  it("zeigt die Summe aller auf die Aufgabe gebuchten Viertelstunden", async () => {
+    countTodoSlots.mockResolvedValue(9);
+    renderModal();
+    expect(await screen.findByText("2 h 15 min")).toBeInTheDocument();
+    expect(screen.getByText(/Gebucht:/)).toBeInTheDocument();
+    expect(countTodoSlots).toHaveBeenCalledWith(7);
+  });
+
+  it("zeigt 0 min, solange nichts gebucht ist", async () => {
+    countTodoSlots.mockResolvedValue(0);
+    renderModal();
+    expect(await screen.findByText("0 min")).toBeInTheDocument();
+  });
+
+  it("laesst die Zeile weg, wenn das Lesen scheitert", async () => {
+    countTodoSlots.mockRejectedValue(new Error("kaputt"));
+    renderModal();
+    await waitFor(() => expect(countTodoSlots).toHaveBeenCalled());
+    expect(screen.queryByText(/Gebucht:/)).not.toBeInTheDocument();
   });
 });
