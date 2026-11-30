@@ -1,6 +1,10 @@
-import { describe, it, expect, beforeEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import { readFileSync } from "node:fs";
+// Aliased wie in migrations.test.ts: jsdom ersetzt das globale URL.
+import { URL as NodeURL } from "node:url";
 import { localTodoStore } from "./todoStoreLocal";
 import { localTimeStore } from "./timeStoreLocal";
+import type { TodoStatus } from "./types";
 
 describe("localTodoStore", () => {
   beforeEach(() => {
@@ -692,5 +696,104 @@ describe("localTodoStore tags", () => {
     );
     const [todo] = await localTodoStore.listTodos();
     expect(todo.tags).toEqual([]);
+  });
+});
+
+describe("localTodoStore completed_at", () => {
+  const NOW = "2026-11-30T13:05:00.000Z";
+
+  beforeEach(() => {
+    localStorage.clear();
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(NOW));
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  function seed(status: TodoStatus, completedAt: string | null | undefined): void {
+    const record: Record<string, unknown> = {
+      id: 1,
+      title: "Alt",
+      description: "",
+      done: status === "done",
+      status,
+      type: "task",
+      tags: [],
+      created_at: "2026-11-01T10:00:00.000Z",
+      due_date: null,
+      category_id: null,
+      category_name: null,
+      category_color: null,
+      board_order: 0,
+    };
+    if (completedAt !== undefined) record.completed_at = completedAt;
+    localStorage.setItem("todolist_todos", JSON.stringify([record]));
+  }
+
+  // Dieselbe Tabelle wie in types.test.ts und src-tauri/src/mcp/store.rs.
+  const CASES = JSON.parse(
+    readFileSync(new NodeURL("../src-tauri/src/completed_cases.json", import.meta.url), "utf8")
+  ) as {
+    before: TodoStatus;
+    before_completed_at: string | null;
+    after: TodoStatus;
+    expected: "now" | "unchanged" | null;
+  }[];
+
+  it.each(CASES)(
+    "updateTodoStatus: $before ($before_completed_at) -> $after ergibt $expected",
+    async ({ before, before_completed_at, after, expected }) => {
+      seed(before, before_completed_at);
+      const updated = await localTodoStore.updateTodoStatus(1, after);
+      const want = expected === "now" ? NOW : expected === "unchanged" ? before_completed_at : null;
+      expect(updated.completed_at).toBe(want);
+      const [stored] = await localTodoStore.listTodos();
+      expect(stored.completed_at).toBe(want);
+    }
+  );
+
+  it("legt neue Aufgaben ohne Zeitpunkt an", async () => {
+    const todo = await localTodoStore.addTodo("Neu", null);
+    expect(todo.completed_at).toBeNull();
+  });
+
+  it("toggleTodoDone setzt beim Abhaken und leert beim Wiederoeffnen", async () => {
+    seed("todo", null);
+    expect((await localTodoStore.toggleTodoDone(1, true)).completed_at).toBe(NOW);
+    expect((await localTodoStore.toggleTodoDone(1, false)).completed_at).toBeNull();
+  });
+
+  it("updateTodoStatusAndOrder folgt derselben Regel", async () => {
+    seed("in_progress", null);
+    const done = await localTodoStore.updateTodoStatusAndOrder(1, "done", 3);
+    expect(done.completed_at).toBe(NOW);
+    expect(done.board_order).toBe(3);
+
+    // Ein Zug innerhalb der Erledigt-Spalte verschiebt den Zeitpunkt nicht.
+    vi.setSystemTime(new Date("2026-12-01T09:00:00.000Z"));
+    const moved = await localTodoStore.updateTodoStatusAndOrder(1, "done", 1);
+    expect(moved.completed_at).toBe(NOW);
+  });
+
+  it("liest Eintraege aus der Zeit vor der Spalte als ohne Zeitpunkt", async () => {
+    seed("done", undefined);
+    const [todo] = await localTodoStore.listTodos();
+    expect(todo.done).toBe(true);
+    expect(todo.completed_at).toBeNull();
+  });
+
+  it("updateTodoFields laesst den Zeitpunkt stehen", async () => {
+    seed("done", "2026-11-02T08:15:00.000Z");
+    const updated = await localTodoStore.updateTodoFields(1, { title: "Neu" });
+    expect(updated.completed_at).toBe("2026-11-02T08:15:00.000Z");
+  });
+
+  it("Papierkorb und Wiederherstellen lassen den Zeitpunkt stehen", async () => {
+    seed("done", "2026-11-02T08:15:00.000Z");
+    await localTodoStore.deleteTodo(1);
+    const restored = await localTodoStore.restoreTodo(1);
+    expect(restored.completed_at).toBe("2026-11-02T08:15:00.000Z");
   });
 });

@@ -118,7 +118,7 @@ describe("migrateLocalStorage", () => {
 
     const todoCall = execute.mock.calls.find((c) => String(c[0]).includes("INSERT OR IGNORE INTO todos"));
     expect(todoCall).toBeDefined();
-    // params: id, title, description, done, status, type, created_at, due_date, category_id, board_order
+    // params: id, title, description, done, status, type, created_at, due_date, category_id, board_order, completed_at
     const params = todoCall![1] as unknown[];
     expect(params[3]).toBe(1); // done -> 1
     expect(params[4]).toBe("done"); // status derived
@@ -146,6 +146,52 @@ describe("migrateLocalStorage", () => {
     const todoCall = execute.mock.calls.find((c) => String(c[0]).includes("INSERT OR IGNORE INTO todos"));
     expect(String(todoCall![0])).toContain("board_order");
     expect((todoCall![1] as unknown[])[9]).toBe(-2.5);
+  });
+
+  it("nimmt den Erledigt-Zeitpunkt mit, aber nur bei erledigten Aufgaben", async () => {
+    set(TODOS_KEY, [
+      {
+        id: 21,
+        title: "Fertig",
+        done: true,
+        status: "done",
+        created_at: "2026-11-01T10:00:00.000Z",
+        completed_at: "2026-11-30T13:05:00.000Z",
+        due_date: null,
+        category_id: null,
+      },
+      {
+        id: 22,
+        title: "Wieder offen, Rest im Speicher",
+        done: false,
+        status: "todo",
+        created_at: "2026-11-01T10:00:00.000Z",
+        completed_at: "2026-11-30T13:05:00.000Z",
+        due_date: null,
+        category_id: null,
+      },
+      {
+        id: 23,
+        title: "Erledigt vor der Spalte",
+        done: true,
+        created_at: "2026-11-01T10:00:00.000Z",
+        due_date: null,
+        category_id: null,
+      },
+    ]);
+
+    await migrateLocalStorage();
+
+    const todoCalls = execute.mock.calls.filter((c) =>
+      String(c[0]).includes("INSERT OR IGNORE INTO todos")
+    );
+    expect(String(todoCalls[0][0])).toContain("completed_at");
+    // Index 10: der elfte Parameter, nach board_order.
+    expect(todoCalls.map((c) => (c[1] as unknown[])[10])).toEqual([
+      "2026-11-30T13:05:00.000Z",
+      null,
+      null,
+    ]);
   });
 
   it("carries the tags over, normalized", async () => {
@@ -435,7 +481,7 @@ describe("migrateLocalStorage", () => {
 
     const todoCall = execute.mock.calls.find((c) => String(c[0]).includes("INSERT OR IGNORE INTO todos"));
     expect(todoCall).toBeDefined();
-    // id, title, description, done, status, type, created_at, due_date, category_id, board_order
+    // id, title, description, done, status, type, created_at, due_date, category_id, board_order, completed_at
     expect(todoCall![1]).toEqual([
       1,
       "Alt",
@@ -447,6 +493,7 @@ describe("migrateLocalStorage", () => {
       null,
       null,
       0,
+      null,
     ]);
   });
 
@@ -480,6 +527,7 @@ describe("migrateLocalStorage", () => {
       null,
       null,
       0,
+      null,
     ]);
   });
 

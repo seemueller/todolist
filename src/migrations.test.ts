@@ -69,4 +69,11 @@ describe("sql migrations", () => {
     expect(source).toContain("CREATE TABLE IF NOT EXISTS todo_tags");
     expect(source).toContain("REFERENCES todos(id) ON DELETE CASCADE");
   });
+
+  it("gives todos a nullable completed_at column without backfill", () => {
+    expect(source).toContain("add_completed_at_to_todos");
+    expect(source).toContain("ALTER TABLE todos ADD COLUMN completed_at TEXT DEFAULT NULL;");
+    // Altbestand bleibt NULL -- kein UPDATE, das den Zeitpunkt aus created_at raet.
+    expect(source).not.toMatch(/UPDATE todos SET completed_at/);
+  });
 });

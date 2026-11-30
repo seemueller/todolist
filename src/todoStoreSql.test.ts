@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, vi } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 
 const select = vi.fn();
 const execute = vi.fn();
@@ -14,7 +14,9 @@ vi.mock("@tauri-apps/api/core", () => ({
   invoke: (...args: unknown[]) => invoke(...args),
 }));
 
-import { sqlTodoStore } from "./todoStoreSql";
+import { sqlTodoStore, completedAtSql } from "./todoStoreSql";
+
+const NOW = "2026-11-30T13:05:00.000Z";
 
 const ROW = {
   id: 7,
@@ -71,8 +73,65 @@ describe("sqlTodoStore", () => {
     const updated = await sqlTodoStore.updateTodoStatus(7, "done");
 
     expect(execute.mock.calls[0][0]).toContain("SET status = $1, done = $2");
-    expect(execute.mock.calls[0][1]).toEqual(["done", 1, 7]);
+    expect(execute.mock.calls[0][1]).toEqual(["done", 1, expect.any(String), 7]);
     expect(updated.done).toBe(true);
+  });
+
+  describe("completed_at im SQLite-Store", () => {
+    beforeEach(() => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date(NOW));
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it("liest die Spalte mit", async () => {
+      select.mockResolvedValue([{ ...ROW, status: "done", done: 1, completed_at: NOW }]);
+      const [todo] = await sqlTodoStore.listTodos();
+      expect(select.mock.calls[0][0]).toContain("t.completed_at");
+      expect(todo.completed_at).toBe(NOW);
+    });
+
+    it("setzt den Zeitpunkt im selben UPDATE wie den Status", async () => {
+      execute.mockResolvedValue({ rowsAffected: 1 });
+      select.mockResolvedValue([ROW]);
+
+      await sqlTodoStore.updateTodoStatus(7, "done");
+
+      const [sql, params] = execute.mock.calls[0];
+      expect(execute).toHaveBeenCalledTimes(1);
+      expect(sql).toContain(`completed_at = ${completedAtSql("$1", "$3")} WHERE id = $4`);
+      expect(params).toEqual(["done", 1, NOW, 7]);
+    });
+
+    it("toggleTodoDone geht denselben Weg, auch beim Wiederoeffnen", async () => {
+      execute.mockResolvedValue({ rowsAffected: 1 });
+      select.mockResolvedValue([ROW]);
+
+      await sqlTodoStore.toggleTodoDone(7, false);
+
+      const [sql, params] = execute.mock.calls[0];
+      expect(sql).toContain("completed_at = CASE WHEN $1 = 'done'");
+      expect(params).toEqual(["todo", 0, NOW, 7]);
+    });
+
+    it("bettet den Ausdruck aus completed_at.sql ohne Kommentar ein", () => {
+      // Die Regel aus nextCompletedAt; "status" rechts ist der alte Wert.
+      expect(completedAtSql("$1", "$3")).toBe(
+        "CASE WHEN $1 = 'done' THEN (CASE WHEN status = 'done' THEN completed_at ELSE $3 END) ELSE NULL END"
+      );
+    });
+
+    it("updateTodoFields schreibt die Spalte nicht", async () => {
+      execute.mockResolvedValue({ rowsAffected: 1 });
+      select.mockResolvedValue([ROW]);
+
+      await sqlTodoStore.updateTodoFields(7, { title: "Neu" });
+
+      expect(execute.mock.calls[0][0]).not.toContain("completed_at");
+    });
   });
 
   describe("der Papierkorb im SQLite-Store", () => {
@@ -604,7 +663,8 @@ describe("sqlTodoStore", () => {
     const [sql, params] = execute.mock.calls[0];
     expect(execute).toHaveBeenCalledTimes(1);
     expect(sql).toContain("SET status = $1, done = $2, board_order = $3");
-    expect(params).toEqual(["done", 1, 3, 7]);
+    expect(sql).toContain(`completed_at = ${completedAtSql("$1", "$4")} WHERE id = $5`);
+    expect(params).toEqual(["done", 1, 3, expect.any(String), 7]);
     expect(updated.done).toBe(true);
   });
 
