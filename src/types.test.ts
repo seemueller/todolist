@@ -560,10 +560,11 @@ describe("matchesSearch", () => {
     expect(matchesSearch(todo, "front")).toBe(true);
   });
 
-  it("verlangt jedes Wort, aber nicht im selben Feld", () => {
-    expect(matchesSearch(todo, "login bug")).toBe(true);
-    expect(matchesSearch(todo, "  login   update ")).toBe(true);
-    expect(matchesSearch(todo, "login backend")).toBe(false);
+  it("sucht die Anfrage als Ganzes, nicht Wort fuer Wort", () => {
+    expect(matchesSearch(todo, "  login hakt ")).toBe(true);
+    // "a" steckt in "hakt" -- trotzdem kein Treffer, weil "login a" nirgends steht.
+    expect(matchesSearch(todo, "login a")).toBe(false);
+    expect(matchesSearch(todo, "login bug")).toBe(false);
   });
 
   it("trifft nicht, wenn das Wort nirgends steht", () => {

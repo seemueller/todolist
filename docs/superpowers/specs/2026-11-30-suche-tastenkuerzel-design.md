@@ -5,14 +5,14 @@ Stand: 30.11.2026. Reines Frontend, keine Migration, kein MCP.
 ## 1. Suche
 
 **Regel:** `matchesSearch(todo, query)` in `src/types.ts`. Eine Aufgabe trifft,
-wenn **jedes** durch Leerraum getrennte Wort der Anfrage in Titel, Beschreibung
-oder einem Tag vorkommt (Teilstring, Groß-/Kleinschreibung egal). Leere oder nur
-aus Leerraum bestehende Anfrage trifft alles.
+wenn die Anfrage **als Ganzes** in Titel, Beschreibung oder einem Tag vorkommt
+(Teilstring, Groß-/Kleinschreibung egal, Leerraum an den Rändern zählt nicht).
+Leere Anfrage trifft alles.
 
-- *Wörter einzeln statt Gesamtstring:* „login bug" findet die Aufgabe mit Titel
-  „Login hakt" und Tag `bug`. Mit dem Gesamtstring müsste die Wortfolge
-  zufällig genau so in einem Feld stehen. Wer genau eine Phrase sucht, verliert
-  dadurch nichts: die Aufgabe mit der Phrase trifft auch so.
+- *Phrase statt Wörter einzeln:* zuerst war „jedes Wort irgendwo" geplant. Die
+  bestehende E2E-Suite hat das widerlegt: „Task A" traf „Task B" und „Task C",
+  weil das einzelne „a" in „Task" steckt. Die Phrase verhält sich so, wie man
+  es vom bisherigen Titelfeld kennt, nur über mehr Felder.
 - *Teilstring auch in Tags:* `front` findet `frontend`. Tags sind normalisiert
   (klein), die Anfrage wird mit `toLocaleLowerCase()` verglichen — keine eigene
   Tag-Syntax wie `#tag`, das wäre ein zweiter Filter neben dem Tag-Filter.
