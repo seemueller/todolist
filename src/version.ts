@@ -1,4 +1,4 @@
-export const APP_VERSION = "0.22.2";
+export const APP_VERSION = "0.23.0";
 
 export interface ChangelogEntry {
   version: string;
@@ -7,6 +7,19 @@ export interface ChangelogEntry {
 }
 
 export const CHANGELOG: ChangelogEntry[] = [
+  {
+    version: "0.23.0",
+    date: "2026-11-30",
+    changes: [
+      "Wiederkehrende Aufgaben: täglich, werktags, wöchentlich, monatlich oder jährlich – beim Erledigen entsteht die nächste",
+      "Aufgaben merken sich, wann sie erledigt wurden; neuer Rückblick der Woche in der Zeiterfassung",
+      "Zeitbuchungen lassen sich einer Aufgabe zuordnen; das Detailfenster zeigt die gebuchte Zeit",
+      "Checklisten in der Beschreibung direkt abhaken, Fortschritt in Liste und Brett",
+      "Erinnerung an fällige Aufgaben per Systembenachrichtigung",
+      "Automatische Tagessicherung sowie Export und Import aller Daten als JSON",
+      "Suche auch in Beschreibung und Tags, Suchfeld im Brett, Tastenkürzel (Übersicht mit ?)",
+    ],
+  },
   {
     version: "0.22.2",
     date: "2026-11-30",

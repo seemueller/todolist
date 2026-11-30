@@ -2,10 +2,10 @@
 
 Alle bemerkenswerten Änderungen an diesem Projekt werden in dieser Datei dokumentiert.
 
-## [Unreleased]
+## [0.23.0] - 2026-11-30
 
 ### Hinzugefügt
-- **Wiederkehrende Aufgaben:** Im Detailfenster lässt sich eine Wiederholung wählen – täglich, werktags (Mo–Fr), wöchentlich, monatlich oder jährlich. Wird eine solche Aufgabe erledigt (abhaken oder im Brett nach „Erledigt“ ziehen), entsteht sofort die nächste mit Titel, Beschreibung, Typ, Kategorie und Tags, fällig zum nächsten Termin ab heute. Verpasste Termine werden nicht nachgeholt; eine Monatsaufgabe am Monatsletzten bleibt am Monatsende. Ein kleines Symbol in Liste und Brett zeigt, welche Aufgaben sich wiederholen.
+- **Wiederkehrende Aufgaben:** Im Detailfenster lässt sich eine Wiederholung wählen – täglich, werktags (Mo–Fr), wöchentlich, monatlich oder jährlich. Wird eine solche Aufgabe erledigt (abhaken oder im Brett nach „Erledigt“ ziehen), entsteht sofort die nächste mit Titel, Beschreibung, Typ, Kategorie und Tags, fällig zum nächsten Termin ab heute. Verpasste Termine werden nicht nachgeholt. Monatliche und jährliche Aufgaben merken sich ihren Tag: Eine Aufgabe zum 31. wird im Februar am 28. fällig und im März wieder am 31.; eine Aufgabe zum 29. Februar kehrt in Schaltjahren auf den 29. zurück. Ein kleines Symbol in Liste und Brett zeigt, welche Aufgaben sich wiederholen.
 - **Erledigt-Zeitpunkt:** Aufgaben merken sich, wann sie erledigt wurden; das Detailfenster zeigt „Erledigt am …“. Wird eine Aufgabe wieder geöffnet, verschwindet der Zeitpunkt.
 - **Rückblick:** Ein Knopf neben der Auswertung der Zeiterfassung zeigt für die angezeigte Woche pro Tag, welche Aufgaben erledigt wurden und wie viel Arbeitszeit gebucht ist.
 - **Zeitbuchung mit Aufgabe:** In der Blockliste der Zeiterfassung lässt sich jedem Block eine Aufgabe zuordnen, offene Aufgaben der Block-Kategorie stehen oben. Ohne Notiz zeigt der Block den Aufgabentitel. Das Detailfenster einer Aufgabe zeigt die darauf gebuchte Zeit („Gebucht: 2 h 15 min“), der CSV-Export hat eine neue letzte Spalte „Aufgabe“.
