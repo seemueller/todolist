@@ -25,39 +25,62 @@ fn all_digits(s: &str) -> bool {
     !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())
 }
 
-/// `YYYY-MM-DD` mit Monat 1..=12 und Tag 1..=31. Genauer muss es nicht sein:
-/// es geht um einen Dateinamen, nicht um einen Kalender.
+/// `YYYY-MM-DD` und ein Tag, den es gibt -- ein 31. Februar ist keiner. Die
+/// Regel ist `recurrence::is_valid_date`, dieselbe wie fuer Faelligkeiten;
+/// Tagessicherung und Import (restore.rs) pruefen damit gleich streng.
 pub fn is_date_key(s: &str) -> bool {
-    let parts: Vec<&str> = s.split('-').collect();
-    let [y, m, d] = parts.as_slice() else {
-        return false;
-    };
-    if y.len() != 4 || m.len() != 2 || d.len() != 2 {
-        return false;
-    }
-    if !(all_digits(y) && all_digits(m) && all_digits(d)) {
-        return false;
-    }
-    let (Ok(month), Ok(day)) = (m.parse::<u32>(), d.parse::<u32>()) else {
-        return false;
-    };
-    (1..=12).contains(&month) && (1..=31).contains(&day)
+    crate::recurrence::is_valid_date(s)
 }
 
 /// `YYYY-MM-DD-HHMMSS`, wie `localStampKey` in src/backupFormat.ts.
 pub fn is_stamp_key(s: &str) -> bool {
-    match s.rsplit_once('-') {
-        Some((date, time)) => is_date_key(date) && time.len() == 6 && all_digits(time),
-        None => false,
+    let Some((date, time)) = s.rsplit_once('-') else {
+        return false;
+    };
+    if !is_date_key(date) || time.len() != 6 || !all_digits(time) {
+        return false;
     }
+    let field = |range: std::ops::Range<usize>| time.get(range).and_then(|t| t.parse::<u32>().ok());
+    matches!(
+        (field(0..2), field(2..4), field(4..6)),
+        (Some(h), Some(m), Some(sec)) if h < 24 && m < 60 && sec < 60
+    )
 }
+
+/// So viele Vor-Import-Sicherungen passen in eine Sekunde. Mehr ist kein
+/// Doppelklick mehr, sondern ein Fehler.
+const MAX_PER_STAMP: u32 = 99;
 
 pub fn daily_file_name(date: &str) -> String {
     format!("{PREFIX}{date}{DAILY_SUFFIX}")
 }
 
-pub fn pre_import_file_name(stamp: &str) -> String {
-    format!("{PREFIX}{stamp}{PRE_IMPORT_SUFFIX}")
+/// Die n-te Vor-Import-Sicherung desselben Zeitstempels. Die erste traegt
+/// keinen Zaehler, ab der zweiten steht `-2`, `-3`, ... vor dem Suffix: zwei
+/// Importe in derselben Sekunde duerfen nicht an einem vorhandenen Ziel
+/// scheitern.
+pub fn pre_import_file_name(stamp: &str, n: u32) -> String {
+    if n <= 1 {
+        format!("{PREFIX}{stamp}{PRE_IMPORT_SUFFIX}")
+    } else {
+        format!("{PREFIX}{stamp}-{n}{PRE_IMPORT_SUFFIX}")
+    }
+}
+
+/// Sortierschluessel einer Vor-Import-Sicherung: Zeitstempel, dann Zaehler
+/// (ohne Zaehler = 1), auf feste Breite gebracht, damit "-10" nach "-9" kommt.
+fn pre_import_key(middle: &str) -> Option<String> {
+    if is_stamp_key(middle) {
+        return Some(format!("{middle}-{:03}", 1));
+    }
+    let (stamp, counter) = middle.rsplit_once('-')?;
+    if !is_stamp_key(stamp) || !all_digits(counter) || counter.len() > 3 {
+        return None;
+    }
+    let n: u32 = counter.parse().ok()?;
+    (2..=MAX_PER_STAMP)
+        .contains(&n)
+        .then(|| format!("{stamp}-{n:03}"))
 }
 
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
@@ -72,7 +95,7 @@ enum Kind {
 fn classify(name: &str) -> Option<(Kind, String)> {
     let rest = name.strip_prefix(PREFIX)?;
     if let Some(stamp) = rest.strip_suffix(PRE_IMPORT_SUFFIX) {
-        return is_stamp_key(stamp).then(|| (Kind::PreImport, stamp.to_string()));
+        return pre_import_key(stamp).map(|key| (Kind::PreImport, key));
     }
     let date = rest.strip_suffix(DAILY_SUFFIX)?;
     is_date_key(date).then(|| (Kind::Daily, date.to_string()))
@@ -166,7 +189,10 @@ pub async fn run_pre_import(
         return Err(format!("{stamp:?} ist kein Zeitstempel im Format YYYY-MM-DD-HHMMSS"));
     }
     std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    let target = dir.join(pre_import_file_name(stamp));
+    let target = (1..=MAX_PER_STAMP)
+        .map(|n| dir.join(pre_import_file_name(stamp, n)))
+        .find(|path| !path.exists())
+        .ok_or_else(|| format!("schon {MAX_PER_STAMP} Sicherungen fuer {stamp}"))?;
     snapshot(pool, &target).await?;
     if let Err(e) = prune(dir, KEEP) {
         eprintln!("Backup: alte Sicherungen nicht aufgeraeumt: {e}");
@@ -261,8 +287,12 @@ mod tests {
     fn the_names_follow_the_scheme() {
         assert_eq!(daily_file_name("2026-11-30"), "todolist-2026-11-30.db");
         assert_eq!(
-            pre_import_file_name("2026-11-30-143005"),
+            pre_import_file_name("2026-11-30-143005", 1),
             "todolist-2026-11-30-143005-vor-import.db"
+        );
+        assert_eq!(
+            pre_import_file_name("2026-11-30-143005", 2),
+            "todolist-2026-11-30-143005-2-vor-import.db"
         );
         assert_eq!(
             classify("todolist-2026-11-30.db"),
@@ -270,18 +300,30 @@ mod tests {
         );
         assert_eq!(
             classify("todolist-2026-11-30-143005-vor-import.db"),
-            Some((Kind::PreImport, "2026-11-30-143005".to_string()))
+            Some((Kind::PreImport, "2026-11-30-143005-001".to_string()))
+        );
+        assert_eq!(
+            classify("todolist-2026-11-30-143005-12-vor-import.db"),
+            Some((Kind::PreImport, "2026-11-30-143005-012".to_string()))
         );
     }
 
     #[test]
     fn dates_and_stamps_are_checked_strictly() {
         assert!(is_date_key("2026-11-30"));
-        for bad in ["2026-13-01", "2026-1-01", "../../etc", "2026-11-30x", "", "2026-11-00"] {
+        for bad in ["2026-13-01", "2026-1-01", "../../etc", "2026-11-30x", "", "2026-11-00", "2026-02-31", "2025-02-29"] {
             assert!(!is_date_key(bad), "{bad} should not pass");
         }
         assert!(is_stamp_key("2026-11-30-235959"));
-        for bad in ["2026-11-30", "2026-11-30-2359", "2026-11-30-23595a", "x-123456"] {
+        assert!(is_date_key("2028-02-29"));
+        for bad in [
+            "2026-11-30",
+            "2026-11-30-2359",
+            "2026-11-30-23595a",
+            "x-123456",
+            "2026-11-30-246000",
+            "2026-02-31-120000",
+        ] {
             assert!(!is_stamp_key(bad), "{bad} should not pass");
         }
     }
@@ -295,6 +337,9 @@ mod tests {
             "notizen-2026-11-30.db",
             "todolist-heute.db",
             "todolist-2026-11-30-vor-import.db",
+            "todolist-2026-11-30-120000-1-vor-import.db",
+            "todolist-2026-11-30-120000-x-vor-import.db",
+            "todolist-2026-11-30-120000-1000-vor-import.db",
         ] {
             assert_eq!(classify(name), None, "{name}");
         }
@@ -307,7 +352,7 @@ mod tests {
             touch(dir.path(), &daily_file_name(&format!("2026-11-{day:02}")));
         }
         for second in 0..3 {
-            touch(dir.path(), &pre_import_file_name(&format!("2026-11-30-1200{second:02}")));
+            touch(dir.path(), &pre_import_file_name(&format!("2026-11-30-1200{second:02}"), 1));
         }
         touch(dir.path(), "notizen.txt");
 
@@ -392,15 +437,38 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_pre_import_backup_refuses_to_overwrite() {
+    async fn a_second_import_in_the_same_second_gets_a_counter() {
         let (pool, _db) = pool_with_data().await;
         let dir = tempfile::tempdir().expect("tempdir");
-        run_pre_import(&pool, dir.path(), "2026-11-30-120000")
-            .await
-            .expect("first");
-        assert!(run_pre_import(&pool, dir.path(), "2026-11-30-120000")
-            .await
-            .is_err());
+        let stamp = "2026-11-30-120000";
+
+        let first = run_pre_import(&pool, dir.path(), stamp).await.expect("first");
+        let second = run_pre_import(&pool, dir.path(), stamp).await.expect("second");
+        let third = run_pre_import(&pool, dir.path(), stamp).await.expect("third");
+
+        assert_eq!(first, dir.path().join(pre_import_file_name(stamp, 1)));
+        assert_eq!(second, dir.path().join(pre_import_file_name(stamp, 2)));
+        assert_eq!(third, dir.path().join(pre_import_file_name(stamp, 3)));
+    }
+
+    #[test]
+    fn pruning_orders_counted_pre_import_backups_after_their_first() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        touch(dir.path(), &pre_import_file_name("2026-11-30-115959", 1));
+        for n in 1..=10 {
+            touch(dir.path(), &pre_import_file_name("2026-11-30-120000", n));
+        }
+
+        let removed = prune(dir.path(), 2).expect("prune");
+
+        assert_eq!(removed.len(), 9);
+        assert_eq!(
+            names(dir.path()),
+            vec![
+                "todolist-2026-11-30-120000-10-vor-import.db",
+                "todolist-2026-11-30-120000-9-vor-import.db",
+            ]
+        );
     }
 
     #[test]

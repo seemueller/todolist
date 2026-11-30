@@ -62,6 +62,12 @@ fn parse(key: &str) -> Option<Civil> {
     Some(Civil { y, m, d })
 }
 
+/// Ob `key` ein Tag im Format `YYYY-MM-DD` ist, den es gibt. Fuer Pruefungen
+/// ausserhalb dieses Moduls (Sicherung, Import), damit es nur einen Parser gibt.
+pub fn is_valid_date(key: &str) -> bool {
+    parse(key).is_some()
+}
+
 fn format(c: Civil) -> String {
     format!("{:04}-{:02}-{:02}", c.y, c.m, c.d)
 }

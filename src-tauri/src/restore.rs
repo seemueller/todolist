@@ -23,6 +23,9 @@ const TYPES: [&str; 3] = ["bug", "task", "story"];
 const TIME_KINDS: [&str; 3] = ["none", "internal", "external"];
 /// 24 Stunden zu je vier Viertelstunden, `SLOTS_PER_DAY` in src/timeSlots.ts.
 const SLOTS_PER_DAY: i64 = 96;
+/// Hoechste Sollzeit je Tag in Viertelstunden, `MAX_TARGET_SLOTS` in
+/// src/timeSlots.ts (`clampTarget`).
+const MAX_TARGET_SLOTS: i64 = 64;
 
 #[derive(Deserialize)]
 pub struct BackupCategory {
@@ -138,6 +141,13 @@ fn validate(mut data: BackupData) -> Result<Prepared, String> {
         }
         one_of(&where_, "status", &todo.status, &STATUSES)?;
         one_of(&where_, "type", &todo.todo_type, &TYPES)?;
+        if let Some(due_date) = &todo.due_date {
+            if !crate::backup::is_date_key(due_date) {
+                return Err(format!(
+                    "{where_}: Faelligkeit \"{due_date}\" ist kein Datum im Format YYYY-MM-DD."
+                ));
+            }
+        }
         if let Some(category_id) = todo.category_id {
             if !category_ids.contains(&category_id) {
                 return Err(format!(
@@ -176,6 +186,13 @@ fn validate(mut data: BackupData) -> Result<Prepared, String> {
         if !slots.insert((slot.date.as_str(), slot.slot)) {
             return Err(format!("{where_}: doppelt gebucht."));
         }
+    }
+
+    let target = data.time_settings.target_slots_per_day;
+    if !(0..=MAX_TARGET_SLOTS).contains(&target) {
+        return Err(format!(
+            "Die Zeit-Einstellungen: Sollzeit {target} liegt nicht zwischen 0 und {MAX_TARGET_SLOTS} Viertelstunden."
+        ));
     }
 
     Ok(Prepared {
@@ -517,6 +534,15 @@ mod tests {
         expect_rejected(|d| d.todos[0].status = "fertig".into(), "\"status\"").await;
         expect_rejected(|d| d.todos[0].todo_type = "epic".into(), "\"type\"").await;
         expect_rejected(|d| d.categories[0].time_kind = "x".into(), "\"time_kind\"").await;
+    }
+
+    #[tokio::test]
+    async fn impossible_dates_and_settings_are_rejected() {
+        expect_rejected(|d| d.todos[0].due_date = Some("2026-02-31".into()), "Faelligkeit").await;
+        expect_rejected(|d| d.todos[1].due_date = Some("morgen".into()), "Faelligkeit").await;
+        expect_rejected(|d| d.time_slots[0].date = "2026-02-30".into(), "kein Datum").await;
+        expect_rejected(|d| d.time_settings.target_slots_per_day = 65, "Sollzeit 65").await;
+        expect_rejected(|d| d.time_settings.target_slots_per_day = -1, "Sollzeit -1").await;
     }
 
     #[tokio::test]

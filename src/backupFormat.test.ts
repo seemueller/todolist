@@ -260,10 +260,29 @@ describe("parseBackup", () => {
     expectError(JSON.stringify(raw), /Aufgabe 1: "title" muss ein Text sein/);
   });
 
-  it("begrenzt die Sollzeit wie die Einstellungen selbst", () => {
+  it("lehnt eine Sollzeit ausserhalb von 0 bis 64 ab, statt sie zu kappen", () => {
+    for (const bad of [65, -1, 30.5]) {
+      const raw = rawFile();
+      raw.time_settings = { target_slots_per_day: bad, show_weekend: false };
+      expectError(JSON.stringify(raw), new RegExp(`Sollzeit ${bad} ist keine ganze Zahl zwischen 0 und 64`));
+    }
     const raw = rawFile();
-    raw.time_settings = { target_slots_per_day: 1000, show_weekend: false };
-    expect(parseBackup(JSON.stringify(raw)).time_settings.target_slots_per_day).toBeLessThan(1000);
+    raw.time_settings = { target_slots_per_day: 64, show_weekend: false };
+    expect(parseBackup(JSON.stringify(raw)).time_settings.target_slots_per_day).toBe(64);
+  });
+
+  it("lehnt unmoegliche Tage ab wie der Import-Command", () => {
+    for (const bad of ["2026-02-31", "2025-02-29", "2026-04-31"]) {
+      const a = rawFile();
+      (a.todos as Record<string, unknown>[])[1].due_date = bad;
+      expectError(JSON.stringify(a), /Fälligkeit/);
+      const b = rawFile();
+      (b.time_slots as Record<string, unknown>[])[0].date = bad;
+      expectError(JSON.stringify(b), /kein Datum/);
+    }
+    const ok = rawFile();
+    (ok.todos as Record<string, unknown>[])[1].due_date = "2028-02-29";
+    expect(parseBackup(JSON.stringify(ok)).todos[1].due_date).toBe("2028-02-29");
   });
 });
 

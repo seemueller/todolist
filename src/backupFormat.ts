@@ -20,7 +20,7 @@ import {
   normalizeTag,
   normalizeTags,
 } from "./types";
-import { SLOTS_PER_DAY, clampTarget } from "./timeSlots";
+import { MAX_TARGET_SLOTS, SLOTS_PER_DAY } from "./timeSlots";
 
 /** Kennung im Feld `format`; eine andere Datei ist keine Sicherung dieser App. */
 export const BACKUP_FORMAT = "todolist-backup";
@@ -369,11 +369,19 @@ function parseTimeSettings(root: Obj): BackupTimeSettings {
   if (raw === undefined) return { target_slots_per_day: 32, show_weekend: false };
   const f = entry(raw, "Die Zeit-Einstellungen");
   const target = f.number("target_slots_per_day", 32);
+  // Ablehnen statt `clampTarget`: der Import-Command in Rust lehnt dasselbe ab,
+  // und eine still gekappte Sollzeit faellt niemandem auf.
+  if (!Number.isInteger(target) || target < 0 || target > MAX_TARGET_SLOTS) {
+    fail(
+      `Die Zeit-Einstellungen: Sollzeit ${target} ist keine ganze Zahl zwischen 0 und ` +
+        `${MAX_TARGET_SLOTS} Viertelstunden.`
+    );
+  }
   const weekend = (raw as Obj).show_weekend;
   if (weekend !== undefined && typeof weekend !== "boolean") {
     fail(`Die Zeit-Einstellungen: "show_weekend" muss true oder false sein.`);
   }
-  return { target_slots_per_day: clampTarget(target), show_weekend: weekend === true };
+  return { target_slots_per_day: target, show_weekend: weekend === true };
 }
 
 /**

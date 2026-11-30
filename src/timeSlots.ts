@@ -23,7 +23,7 @@ export const SLOTS_PER_DAY = 24 * SLOTS_PER_HOUR;
 /** Regulaere Arbeitstage einer Woche; das Wochenende zaehlt nicht zum Soll. */
 export const WORKDAYS_PER_WEEK = 5;
 /** Soll je Tag zwischen 0:00 und 16:00; alles andere waere ein Tippfehler. */
-const MAX_TARGET_SLOTS = 64;
+export const MAX_TARGET_SLOTS = 64;
 /** Erste Stunde der Matrix. */
 export const DAY_START_HOUR = 6;
 /** Letzte Stunde der Matrix, einschliesslich. */
