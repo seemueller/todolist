@@ -141,6 +141,17 @@ pub fn is_date_key(key: &str) -> bool {
     parse(key).is_some()
 }
 
+/// `key` um `days` Tage verschoben, `None` bei einem ungueltigen Tag. Fuer
+/// das Aufraeumen des Erinnerungs-Protokolls (`reminders.rs`).
+pub fn shift_date_key(key: &str, days: i64) -> Option<String> {
+    parse(key).map(|c| format(add_days(c, days)))
+}
+
+/// Der UTC-Kalendertag zu Tagen seit 1970-01-01, als "YYYY-MM-DD".
+pub fn date_key_from_unix_days(days: i64) -> String {
+    format(civil_from_days(days))
+}
+
 /// Ein Ankertag ist eine ganze Zahl 1-31; alles andere zaehlt als fehlend
 /// (`toRecurrenceAnchor` in src/types.ts).
 fn valid_anchor(anchor: Option<i64>) -> Option<i64> {

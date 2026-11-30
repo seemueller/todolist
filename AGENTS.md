@@ -88,6 +88,7 @@ diese Klasse setzen, sonst schalten `1`/`2`/`3` dahinter die Ansicht um.
 - `src/useShortcuts.test.tsx` — Tastenkürzel: `resolveShortcut` (welche Taste wann) und der Hook gegen `document`
 - `src/dueReminder.test.ts` — Erinnerung an fällige Aufgaben: Auswahl, Text, „heute schon geprüft?"
 - `src/useDueReminder.test.ts` — der Takt der Erinnerung (Fake-Timer, `notify` als Stub)
+- `src/reminderLog.test.ts` — das Erinnerungs-Protokoll: Command-Aufruf, im Browser nichts, Fehler geschluckt
 - `src/notify.test.ts` — die Schicht um `plugin-notification`: Browser, Erlaubnis, Ausfall
 - `src/ReminderSettings.test.tsx` — der Schalter im Einstellungs-Popup
 - `src/backupFormat.test.ts` — Export-/Importformat: Rundreise, unbekannte Felder, Vorgabewerte, jede Ablehnung mit Meldung
@@ -106,6 +107,9 @@ Stand unverändert lässt.
 `src-tauri/src/tags.rs` prüft die Tag-Regel gegen dieselbe Tabelle wie
 `types.test.ts`; `src-tauri/src/mcp/store.rs` schickt `completed_cases.json`
 durch `update_todo` und damit durch den SQL-Ausdruck aus `completed_at.sql`.
+`src-tauri/src/reminders.rs` prüft das Erinnerungs-Protokoll: das
+veröffentlichte Zeilenformat, eine Zeile je Tag, steigende Ids auch über einen
+Neustart, Aufräumen nach 30 Tagen, abgebrochene Zeilen.
 `src-tauri/src/recurrence.rs` prüft die Wiederholungsregel gegen
 `recurrence_cases.json`. `complete_todo_tx` ist getestet samt Folgeaufgabe,
 `completed_at`, Papierkorb, Doppel-Erledigen und einem Fehler beim Kopieren
@@ -123,7 +127,8 @@ Interfaces aus `src/storeTypes.ts`.
 — der Statusfilter der Liste (`todolist.statusFilter`) und ihr Typfilter
 (`todolist.typeFilter`) — sowie die gespeicherten Tag-Filter
 (`todolist.tagFilters`) und der gewählte (`todolist.activeTagFilter`) sowie Schalter und Tagesmerker der
-Fälligkeits-Erinnerung (`todolist.dueReminder`, `todolist.dueReminderLastDay`)
+Fälligkeits-Erinnerung (`todolist.dueReminder`, `todolist.dueReminderLastDay`,
+`todolist.dueReminderRecordedDay`)
 — liegt in
 `localStorage` und wird über `src/listPrefs.ts` gelesen und geschrieben, nicht
 über `app_settings`. Sonst müsste das Store-Interface in beiden Backends wachsen
@@ -218,6 +223,21 @@ in `types.ts` — für Liste, Brett und die Erinnerung. Die **Erinnerung**
 Kalendertag: beim Start, sonst ab 09:00. Plugin-Crate und npm-Paket stehen beide
 auf 2.4 — ab 2.5 verlangt das Plugin `tauri ^2.12`, das hebt man nur zusammen mit
 Tauri selbst.
+
+**Erinnerungs-Protokoll** für Leser außerhalb der App (claude-sessions):
+die Datei `reminders.jsonl` neben der Datenbank (`app_config_dir`), eine
+JSON-Zeile je Kalendertag, an dem die Erinnerung fällig war **und** etwas fällig
+fand. **Die Datei ist eine öffentliche Schnittstelle, die Datenbank nicht:**
+jede Zeile trägt eine Kopie der Felder (`reminderTodos` in `dueReminder.ts`),
+damit sich `todos`/`categories` ändern dürfen, ohne einen Leser zu brechen.
+Felder nur hinzufügen, nie umbenennen oder entfernen; ein Bruch hebt `v`. Wer
+ein Feld ergänzt, ändert `ReminderTodo` in `dueReminder.ts` und in
+`src-tauri/src/reminders.rs` und den Formattest dort. Geschrieben über den
+Command `record_reminder`; Regeln (nur anhängen, steigende `id`, Aufräumen beim
+ersten Schreiben eines Prozesses) stehen in `reminders.rs`. Das Ereignis
+entsteht auch bei abgeschaltetem Schalter oder fehlender Erlaubnis und hat
+darum einen eigenen Tagesmerker (`todolist.dueReminderRecordedDay`). Kein Teil
+von Export/Import, im Browser kein Gegenstück (`src/reminderLog.ts`).
 
 ## Sicherung, Export und Import
 

@@ -3,6 +3,7 @@ import { renderHook } from "@testing-library/react";
 import { REMINDER_INTERVAL_MS, useDueReminder } from "./useDueReminder";
 import {
   loadDueReminderLastDay,
+  loadDueReminderRecordedDay,
   saveDueReminderEnabled,
   saveDueReminderLastDay,
 } from "./listPrefs";
@@ -135,5 +136,70 @@ describe("useDueReminder", () => {
     vi.advanceTimersByTime(12 * 60 * REMINDER_INTERVAL_MS);
 
     expect(notify).not.toHaveBeenCalled();
+  });
+
+  describe("Ereignis fuer externe Leser", () => {
+    it("schreibt beim Start die faelligen Aufgaben, Ueberfaelliges zuerst", () => {
+      vi.setSystemTime(new Date(2026, 10, 30, 7, 30));
+      const [rechnung, steuer] = DUE;
+      const record = vi.fn().mockResolvedValue(undefined);
+
+      const todos = [...DUE, todo("Erledigt", "2026-11-29", true), todo("Morgen", "2026-12-01")];
+
+      renderHook(() => useDueReminder(todos, vi.fn().mockResolvedValue(true), record));
+
+      expect(record).toHaveBeenCalledTimes(1);
+      expect(record).toHaveBeenCalledWith("2026-11-30", [
+        expect.objectContaining({ id: steuer.id, title: "Steuer" }),
+        expect.objectContaining({ id: rechnung.id, title: "Rechnung" }),
+      ]);
+      expect(loadDueReminderRecordedDay()).toBe("2026-11-30");
+
+      vi.advanceTimersByTime(5 * REMINDER_INTERVAL_MS);
+      expect(record).toHaveBeenCalledTimes(1);
+    });
+
+    it("schreibt auch, wenn die Benachrichtigung abgeschaltet ist", () => {
+      vi.setSystemTime(new Date(2026, 10, 30, 10, 0));
+      saveDueReminderEnabled(false);
+      const notify = vi.fn().mockResolvedValue(true);
+      const record = vi.fn().mockResolvedValue(undefined);
+
+      renderHook(() => useDueReminder(DUE, notify, record));
+
+      expect(notify).not.toHaveBeenCalled();
+      expect(record).toHaveBeenCalledTimes(1);
+      // Der Merker der Benachrichtigung bleibt unberuehrt.
+      expect(loadDueReminderLastDay()).toBeNull();
+    });
+
+    it("schreibt nichts an einem Tag ohne Faelliges, verbraucht ihn aber", () => {
+      vi.setSystemTime(new Date(2026, 10, 30, 10, 0));
+      const record = vi.fn().mockResolvedValue(undefined);
+
+      const notify = vi.fn().mockResolvedValue(true);
+      const { rerender } = renderHook(({ todos }) => useDueReminder(todos, notify, record), {
+        initialProps: { todos: [todo("Morgen", "2026-12-01")] },
+      });
+      rerender({ todos: DUE });
+      vi.advanceTimersByTime(3 * REMINDER_INTERVAL_MS);
+
+      expect(record).not.toHaveBeenCalled();
+      expect(loadDueReminderRecordedDay()).toBe("2026-11-30");
+    });
+
+    it("schreibt ueber Nacht laufend erst ab neun Uhr, zusammen mit der Meldung", () => {
+      vi.setSystemTime(new Date(2026, 10, 29, 23, 0));
+      const notify = vi.fn().mockResolvedValue(true);
+      const record = vi.fn().mockResolvedValue(undefined);
+
+      renderHook(() => useDueReminder([todo("Rechnung", "2026-11-30")], notify, record));
+      vi.advanceTimersByTime(9 * 60 * REMINDER_INTERVAL_MS + 59 * REMINDER_INTERVAL_MS);
+      expect(record).not.toHaveBeenCalled();
+
+      vi.advanceTimersByTime(REMINDER_INTERVAL_MS);
+      expect(record).toHaveBeenCalledTimes(1);
+      expect(notify).toHaveBeenCalledTimes(1);
+    });
   });
 });

@@ -177,3 +177,19 @@ export function loadDueReminderLastDay(): string | null {
 export function saveDueReminderLastDay(day: string): void {
   localStorage.setItem(DUE_REMINDER_LAST_DAY_KEY, day);
 }
+
+/** Der Kalendertag, fuer den zuletzt ein Erinnerungs-Ereignis geschrieben
+ *  wurde (`reminders.jsonl`). Eigener Merker, weil das
+ *  Ereignis auch bei abgeschalteter Erinnerung entsteht -- der Schalter
+ *  regelt nur die Benachrichtigung, und deren Merker darf beim Abschalten
+ *  nicht verbraucht werden. */
+export const DUE_REMINDER_RECORDED_DAY_KEY = "todolist.dueReminderRecordedDay";
+
+export function loadDueReminderRecordedDay(): string | null {
+  const stored = localStorage.getItem(DUE_REMINDER_RECORDED_DAY_KEY);
+  return stored !== null && /^\d{4}-\d{2}-\d{2}$/.test(stored) ? stored : null;
+}
+
+export function saveDueReminderRecordedDay(day: string): void {
+  localStorage.setItem(DUE_REMINDER_RECORDED_DAY_KEY, day);
+}
