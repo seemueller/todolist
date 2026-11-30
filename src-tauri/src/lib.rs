@@ -1,5 +1,7 @@
+mod backup;
 mod config_migration;
 mod mcp;
+mod restore;
 mod tags;
 
 use serde::{Deserialize, Serialize};
@@ -505,6 +507,9 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_opener::init())
+        // Speichern-Dialog fuer den Export; geschrieben wird per
+        // `backup::save_export_file`, nicht ueber ein fs-Plugin.
+        .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(
             tauri_plugin_sql::Builder::default()
@@ -516,7 +521,10 @@ pub fn run() {
             install_update,
             mcp_status,
             replace_time_day,
-            set_todo_tags
+            set_todo_tags,
+            backup::run_daily_backup,
+            backup::save_export_file,
+            restore::import_backup
         ])
         .setup(|app| {
             let cancel = tokio_util::sync::CancellationToken::new();

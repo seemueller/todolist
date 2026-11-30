@@ -51,6 +51,7 @@ import { APP_VERSION, CHANGELOG } from "./version";
 import { readableInk } from "./contrast";
 import { CustomTitleBar } from "./CustomTitleBar";
 import { McpSettings } from "./McpSettings";
+import { DataSettings } from "./DataSettings";
 import { TimeTrackingView } from "./TimeTrackingView";
 import { TagFilterEditor } from "./TagFilterEditor";
 import { TodoDetailModal } from "./TodoDetailModal";
@@ -413,6 +414,7 @@ function App({ migrationError = null }: AppProps) {
 
   const closeChangelog = useCallback(() => setShowChangelog(false), []);
   const closeMcp = useCallback(() => setShowMcp(false), []);
+  const reloadAfterImport = useCallback(() => window.location.reload(), []);
 
   useEffect(() => {
     if (!checkUpdate) return;
@@ -1420,6 +1422,7 @@ function App({ migrationError = null }: AppProps) {
             type="button"
             className="mcp-btn"
             onClick={() => setShowMcp(true)}
+            aria-label="Einstellungen"
           >
             Einstellungen
           </button>
@@ -1456,11 +1459,25 @@ function App({ migrationError = null }: AppProps) {
         />
       )}
 
-      {/* Einstellungen: Erinnerung, dann MCP-Server (Status, Token, Client-Zeile) */}
+      {/* Einstellungen: Erinnerung, MCP-Server (Status, Token, Client-Zeile) und Daten
+          (Export/Import). Nach einem Import laedt die Seite neu -- Liste, Brett
+          und Zeiterfassung halten jeweils eigenen Zustand. */}
       {showMcp && (
         <Modal variant="category" title="Einstellungen" onClose={closeMcp} closeLabel="Schließen">
-          <ReminderSettings />
-          <McpSettings />
+          <div className="settings-body">
+            <section className="settings-section" aria-label="Erinnerung">
+              <h3 className="settings-heading">Erinnerung</h3>
+              <ReminderSettings />
+            </section>
+            <section className="settings-section" aria-label="MCP-Server">
+              <h3 className="settings-heading">MCP-Server</h3>
+              <McpSettings />
+            </section>
+            <section className="settings-section" aria-label="Daten">
+              <h3 className="settings-heading">Daten</h3>
+              <DataSettings onImported={reloadAfterImport} />
+            </section>
+          </div>
         </Modal>
       )}
 

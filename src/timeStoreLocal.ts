@@ -11,10 +11,11 @@ import {
 import { TimeSettings, DEFAULT_SETTINGS, TimeSlotRecord } from "./timeTypes";
 import { TimeStore } from "./storeTypes";
 
-const SLOTS_KEY = "todolist_timeslots";
-const SETTINGS_KEY = "todolist_time_settings";
+// Exportiert fuer backupStoreLocal.ts, siehe todoStoreLocal.ts.
+export const SLOTS_KEY = "todolist_timeslots";
+export const SETTINGS_KEY = "todolist_time_settings";
 
-function loadAll(): TimeSlotRecord[] {
+export function loadAll(): TimeSlotRecord[] {
   try {
     const raw = localStorage.getItem(SLOTS_KEY);
     if (!raw) return [];

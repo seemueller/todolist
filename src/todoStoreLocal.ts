@@ -22,12 +22,14 @@ import { TodoStore, TodoFieldsPatch } from "./storeTypes";
 
 // ── localStorage persistence ─────────────────────────────────────────────
 
-const TODOS_KEY = "todolist_todos";
-const CATEGORIES_KEY = "todolist_categories";
+// Exportiert fuer backupStoreLocal.ts, das den ganzen Bestand auf einmal
+// liest und ersetzt -- dieselben Schluessel, kein zweites Exemplar.
+export const TODOS_KEY = "todolist_todos";
+export const CATEGORIES_KEY = "todolist_categories";
 
 /** Wie eine Aufgabe im localStorage liegt: mit dem Papierkorb-Zeitstempel, den
  *  der `Todo`-Typ bewusst nicht kennt. Gesetzt heisst "liegt im Papierkorb". */
-type StoredTodoRecord = Todo & { deleted_at?: string | null };
+export type StoredTodoRecord = Todo & { deleted_at?: string | null };
 
 /** Streift den internen Zeitstempel ab, bevor eine Aufgabe den Store verlaesst. */
 function toTodo(stored: StoredTodoRecord): Todo {
@@ -72,7 +74,7 @@ function nextDeletedAt(todos: StoredTodoRecord[]): string {
   return new Date(Math.max(Date.now(), latestMs + 1)).toISOString();
 }
 
-function loadTodos(): StoredTodoRecord[] {
+export function loadTodos(): StoredTodoRecord[] {
   try {
     const raw = localStorage.getItem(TODOS_KEY);
     if (!raw) return [];
@@ -114,7 +116,7 @@ function saveTodos(todos: StoredTodoRecord[]): void {
   localStorage.setItem(TODOS_KEY, JSON.stringify(todos));
 }
 
-function loadCategories(): Category[] {
+export function loadCategories(): Category[] {
   try {
     const raw = localStorage.getItem(CATEGORIES_KEY);
     if (!raw) return [];
