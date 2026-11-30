@@ -124,6 +124,18 @@ export function NoteIcon(props: IconProps) {
   );
 }
 
+/** Zwei Pfeile im Kreis - Aufgabe wiederholt sich. */
+export function RepeatIcon(props: IconProps) {
+  return (
+    <BaseIcon viewBox="0 0 14 14" strokeWidth={1.6} {...props}>
+      <path d="M2.4 6.4A4.6 4.6 0 0 1 10.8 4.4" />
+      <path d="M11.4 1.9v2.8H8.6" />
+      <path d="M11.6 7.6A4.6 4.6 0 0 1 3.2 9.6" />
+      <path d="M2.6 12.1V9.3h2.8" />
+    </BaseIcon>
+  );
+}
+
 /** Schieberegler - Einstellungen der Zeiterfassung. Bei 14px lesbarer als ein Zahnrad. */
 export function SlidersIcon(props: IconProps) {
   return (

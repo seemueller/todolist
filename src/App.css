@@ -1650,6 +1650,14 @@ input[type='date'].date-empty::-webkit-datetime-edit {
   color: var(--ink-ghost);
 }
 
+/* Wiederholungs-Symbol in Listenzeile und Brettkarte (RecurrenceMark). Tritt
+   zurueck wie die Notiz-Markierung; die Information traegt das aria-label. */
+.recurrence-mark {
+  display: inline-flex;
+  align-items: center;
+  color: var(--ink-soft);
+}
+
 /* Zwei Zeilen Vorschau auf der Kanban-Karte. */
 .kanban-card-description {
   margin: 0;

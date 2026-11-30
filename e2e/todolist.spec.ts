@@ -969,4 +969,34 @@ test.describe("Aufgabentyp", () => {
     await expect(page.locator(".todo-list").getByText("Login-Seite")).toBeVisible();
     await expect(page.locator(".todo-list").getByText("Backend-Job")).toHaveCount(0);
   });
+
+  test("abhaken einer wiederkehrenden Aufgabe legt die naechste an", async ({ page }) => {
+    await page.goto("/");
+    await expect(page.getByRole("heading", { name: "TodoList" })).toBeVisible();
+
+    await page.getByPlaceholder(/Was steht an/i).fill("Wochenbericht");
+    await page.getByRole("button", { name: /Aufgabe hinzufügen/i }).click();
+
+    await page.locator(".todo-list .title", { hasText: "Wochenbericht" }).dblclick();
+    // Ohne Faelligkeit setzt die Wahl einer Wiederholung das Datum auf heute.
+    await page.getByLabel("Wiederholung").selectOption("weekly");
+    await expect(page.getByLabel("Fällig")).not.toHaveValue("");
+    await page.getByRole("button", { name: "Sichern" }).click();
+    await expect(page.getByRole("heading", { name: "Aufgabe bearbeiten" })).toHaveCount(0);
+
+    const mark = page.getByRole("img", { name: "Wiederholt sich wöchentlich" });
+    await expect(mark).toHaveCount(1);
+
+    await page.getByRole("button", { name: "Wochenbericht als erledigt markieren" }).click();
+
+    // Die erledigte verliert ihre Wiederholung, die neue traegt sie -- offen
+    // steht weiter genau eine Aufgabe, und auch nach dem Neuladen.
+    await page.getByRole("button", { name: "Status Alle" }).click();
+    await expect(page.locator(".todo-list li", { hasText: "Wochenbericht" })).toHaveCount(2);
+    await expect(mark).toHaveCount(1);
+    await expect(page.locator(".todo-list li.done .recurrence-mark")).toHaveCount(0);
+
+    await page.reload();
+    await expect(page.getByRole("img", { name: "Wiederholt sich wöchentlich" })).toHaveCount(1);
+  });
 });
