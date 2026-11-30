@@ -1,4 +1,4 @@
-export const APP_VERSION = "0.23.0";
+export const APP_VERSION = "0.23.1";
 
 export interface ChangelogEntry {
   version: string;
@@ -7,6 +7,13 @@ export interface ChangelogEntry {
 }
 
 export const CHANGELOG: ChangelogEntry[] = [
+  {
+    version: "0.23.1",
+    date: "2026-11-30",
+    changes: [
+      "Brett: Die Spalte „Erledigt“ zeigt nur noch die letzten 7 Tage; ältere stehen in der Liste unter „Erledigt“",
+    ],
+  },
   {
     version: "0.23.0",
     date: "2026-11-30",
