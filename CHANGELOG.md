@@ -2,6 +2,11 @@
 
 Alle bemerkenswerten Änderungen an diesem Projekt werden in dieser Datei dokumentiert.
 
+## [Unreleased]
+
+### Geändert
+- Die Spalte „Erledigt“ im Brett zeigt nur noch Aufgaben, die in den letzten 7 Tagen erledigt wurden. Ältere – auch alle, die vor 0.23.0 erledigt wurden und keinen Erledigt-Zeitpunkt haben – stehen weiter in der Liste unter „Erledigt“; die Spalte nennt, wie viele ausgeblendet sind.
+
 ## [0.23.0] - 2026-11-30
 
 ### Hinzugefügt

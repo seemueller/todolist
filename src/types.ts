@@ -695,3 +695,28 @@ export function isDueUpcoming(dueDate: string | null, today: string = todayStr()
   if (!dueDate) return false;
   return dueDate > today;
 }
+
+// --- Brett: Spalte "Erledigt" ---------------------------------------------
+
+/** Wie viele Kalendertage erledigte Aufgaben im Brett stehen bleiben, heute
+ *  eingeschlossen. */
+export const BOARD_DONE_DAYS = 7;
+
+/**
+ * Steht eine Aufgabe im Brett? Nicht erledigte immer. Erledigte nur, wenn ihr
+ * Erledigt-Tag (lokal, `completedDayKey`) in den letzten `BOARD_DONE_DAYS`
+ * Kalendertagen liegt -- sonst waechst die Spalte endlos. Ohne Zeitpunkt (vor
+ * 0.23.0 erledigt, unbekannt wann) faellt sie ebenfalls heraus. In der Liste,
+ * im Rueckblick und ueber MCP bleiben alle sichtbar; das hier ist nur Ansicht.
+ */
+export function isVisibleOnBoard(
+  todo: Pick<Todo, "status" | "completed_at">,
+  today: string = todayStr()
+): boolean {
+  if (todo.status !== "done") return true;
+  const day = completedDayKey(todo.completed_at);
+  if (day === null) return false;
+  const [y, m, d] = today.split("-").map(Number);
+  const firstDay = todayStr(new Date(y, m - 1, d - (BOARD_DONE_DAYS - 1)));
+  return day >= firstDay;
+}

@@ -710,14 +710,14 @@ describe("App", () => {
     fireEvent(element, event);
   }
 
-  async function renderBoard(todos: ReturnType<typeof makeTodo>[]) {
+  async function renderBoard(todos: ReturnType<typeof makeTodo>[], visibleCards = todos.length) {
     vi.mocked(db.listTodos).mockResolvedValue(todos);
     const { container } = render(<App />);
     // Nicht ueber einen Titel warten: erledigte Aufgaben blendet die Liste in
     // ihrer Voreinstellung aus, im Brett stehen sie trotzdem.
     fireEvent.click(await screen.findByRole("button", { name: /Zur Ansicht Brett wechseln/i }));
     await waitFor(() => {
-      expect(container.querySelectorAll(".kanban-card").length).toBe(todos.length);
+      expect(container.querySelectorAll(".kanban-card").length).toBe(visibleCards);
     });
     return container;
   }
@@ -1011,8 +1011,8 @@ describe("App", () => {
     // nummeriert die Spalte neu, und dieser Zweig bekommt das StatusResult.
     const lane = [
       makeTodo({ id: 1, title: "Serie", due_date: "2026-11-30", recurrence: "weekly" }),
-      makeTodo({ id: 2, title: "Fertig A", status: "done", done: true, board_order: 0, due_date: "2026-01-01" }),
-      makeTodo({ id: 3, title: "Fertig B", status: "done", done: true, board_order: 0, due_date: "2026-02-01" }),
+      makeTodo({ id: 2, title: "Fertig A", status: "done", done: true, completed_at: new Date().toISOString(), board_order: 0, due_date: "2026-01-01" }),
+      makeTodo({ id: 3, title: "Fertig B", status: "done", done: true, completed_at: new Date().toISOString(), board_order: 0, due_date: "2026-02-01" }),
     ];
     const followUp = makeTodo({
       id: 4,
@@ -1130,11 +1130,11 @@ describe("App", () => {
     // eine Karte, die "erledigt" bleibt, darf keinen Status-Schreibvorgang
     // ausloesen.
     const container = await renderBoard([
-      makeTodo({ id: 1, title: "Fertig A", status: "done", done: true, board_order: 0 }),
-      makeTodo({ id: 2, title: "Fertig B", status: "done", done: true, board_order: 1 }),
+      makeTodo({ id: 1, title: "Fertig A", status: "done", done: true, completed_at: new Date().toISOString(), board_order: 0 }),
+      makeTodo({ id: 2, title: "Fertig B", status: "done", done: true, completed_at: new Date().toISOString(), board_order: 1 }),
     ]);
     vi.mocked(db.updateTodoBoardOrder).mockResolvedValue(
-      makeTodo({ id: 2, title: "Fertig B", status: "done", done: true, board_order: -1 }),
+      makeTodo({ id: 2, title: "Fertig B", status: "done", done: true, completed_at: new Date().toISOString(), board_order: -1 }),
     );
 
     const [first, second] = container.querySelectorAll<HTMLElement>(".kanban-card");
@@ -1148,6 +1148,27 @@ describe("App", () => {
     await waitFor(() => expect(db.updateTodoBoardOrder).toHaveBeenCalledWith(2, -1));
     expect(db.updateTodoStatusAndOrder).not.toHaveBeenCalled();
     expect(db.updateTodoStatus).not.toHaveBeenCalled();
+  });
+
+  it("zeigt in der Spalte Erledigt nur die letzten sieben Tage und nennt die ausgeblendeten", async () => {
+    const daysAgo = (n: number) => {
+      const d = new Date();
+      d.setDate(d.getDate() - n);
+      return d.toISOString();
+    };
+    const container = await renderBoard([
+      makeTodo({ id: 1, title: "Gerade fertig", status: "done", done: true, completed_at: daysAgo(0) }),
+      makeTodo({ id: 2, title: "Vor zehn Tagen", status: "done", done: true, completed_at: daysAgo(10) }),
+      makeTodo({ id: 3, title: "Altbestand", status: "done", done: true, completed_at: null }),
+      makeTodo({ id: 4, title: "Noch offen" }),
+    ], 2);
+
+    const titles = [...container.querySelectorAll(".kanban-card")].map((c) => c.textContent ?? "");
+    expect(titles.some((t) => t.includes("Gerade fertig"))).toBe(true);
+    expect(titles.some((t) => t.includes("Noch offen"))).toBe(true);
+    expect(titles.some((t) => t.includes("Vor zehn Tagen"))).toBe(false);
+    expect(titles.some((t) => t.includes("Altbestand"))).toBe(false);
+    expect(screen.getByText("2 ältere ausgeblendet")).toBeInTheDocument();
   });
 });
 
