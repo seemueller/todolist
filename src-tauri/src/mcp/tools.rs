@@ -296,6 +296,17 @@ pub struct ListTodos {
     /// kommt nie zurueck -- fuer "faellig bis einschliesslich Freitag" ist also
     /// der Samstag anzugeben.
     pub due_before: Option<String>,
+    /// Nur Aufgaben, die an diesem Tag oder spaeter erledigt wurden, ISO-Format
+    /// YYYY-MM-DD. Der Tag selbst gehoert dazu; gerechnet wird mit dem
+    /// Kalendertag in der Ortszeit des Rechners, auf dem die App laeuft.
+    /// Offene Aufgaben und solche ohne Erledigt-Zeitpunkt (erledigt vor dessen
+    /// Einfuehrung) kommen dann nicht zurueck.
+    pub completed_since: Option<String>,
+    /// Nur Aufgaben, die an diesem Tag oder frueher erledigt wurden, ISO-Format
+    /// YYYY-MM-DD. Der Tag selbst gehoert dazu -- "was wurde heute erledigt"
+    /// ist also completed_since und completed_until beide auf heute.
+    /// Darf nicht vor completed_since liegen.
+    pub completed_until: Option<String>,
 }
 
 /// Eine neue Aufgabe.
@@ -427,7 +438,7 @@ pub struct BookTime {
 #[tool_router(vis = "pub(crate)")]
 impl TodoServer {
     #[tool(
-        description = "Listet die Aufgaben der TodoList-App, neueste zuerst, wahlweise nach Status, Kategorie und Faelligkeit gefiltert. Ohne Filter kommen alle Aufgaben. Jede Aufgabe enthaelt ihre Id, mit der \"update_todo\" und \"delete_todo\" arbeiten, und ihre Tags."
+        description = "Listet die Aufgaben der TodoList-App, neueste zuerst, wahlweise nach Status, Kategorie, Faelligkeit und Erledigt-Tag gefiltert. Ohne Filter kommen alle Aufgaben. Jede Aufgabe enthaelt ihre Id, mit der \"update_todo\" und \"delete_todo\" arbeiten, ihre Tags und \"completed_at\": wann sie erledigt wurde (UTC, ISO 8601), oder null, wenn sie offen ist oder der Zeitpunkt unbekannt ist, weil sie vor dessen Einfuehrung erledigt wurde."
     )]
     async fn list_todos(
         &self,
@@ -436,11 +447,15 @@ impl TodoServer {
         if let Err(message) = check_category(non_empty(&params.category)) {
             return Ok(tool_error(message));
         }
-        let todos = store::list_todos(
+        let todos = store::list_todos_filtered(
             &self.pool,
             non_empty(&params.status),
             non_empty(&params.category),
             non_empty(&params.due_before),
+            store::CompletedRange {
+                since: non_empty(&params.completed_since),
+                until: non_empty(&params.completed_until),
+            },
         )
         .await;
         respond(todos.map(|todos| json!({ "count": todos.len(), "todos": todos })))
@@ -763,6 +778,8 @@ mod tests {
                 status: None,
                 category: None,
                 due_before: None,
+                completed_since: None,
+                completed_until: None,
             }))
             .await
             .expect("no protocol error");
@@ -781,10 +798,68 @@ mod tests {
                 status: None,
                 category: Some("Kundenprojekt".into()),
                 due_before: None,
+                completed_since: None,
+                completed_until: None,
             }))
             .await
             .expect("an unknown category is not a protocol error");
         tool_error(&result, "Kundenprojekt");
+    }
+
+    #[tokio::test]
+    async fn list_todos_reports_a_broken_completed_date_as_a_tool_error() {
+        let (server, _pool) = server().await;
+        let result = server
+            .list_todos(Parameters(super::ListTodos {
+                status: None,
+                category: None,
+                due_before: None,
+                completed_since: Some("letzte Woche".into()),
+                completed_until: None,
+            }))
+            .await
+            .expect("a broken date is not a protocol error");
+        let message = tool_error(&result, "completed_since");
+        assert!(message.contains("YYYY-MM-DD"), "{message}");
+    }
+
+    #[tokio::test]
+    async fn update_todo_to_done_reports_completed_at_and_the_filter_finds_it() {
+        let (server, pool) = server().await;
+        let id: i64 = sqlx::query_scalar(
+            "INSERT INTO todos (title, created_at) VALUES ('Abhaken', '2026-11-01T10:00:00.000Z') RETURNING id",
+        )
+        .fetch_one(&pool)
+        .await
+        .expect("insert todo");
+        let result = server
+            .update_todo(Parameters(super::UpdateTodo {
+                id,
+                status: Some("done".into()),
+                ..Default::default()
+            }))
+            .await
+            .expect("no protocol error");
+        let json = ok_json(&result);
+        assert!(json["completed_at"].is_string(), "{json}");
+
+        let today: String = sqlx::query_scalar("SELECT date('now', 'localtime')")
+            .fetch_one(&pool)
+            .await
+            .expect("today");
+        let result = server
+            .list_todos(Parameters(super::ListTodos {
+                status: None,
+                category: None,
+                due_before: None,
+                completed_since: Some(today.clone()),
+                completed_until: Some(today),
+            }))
+            .await
+            .expect("no protocol error");
+        let json = ok_json(&result);
+        assert_eq!(json["count"], 1);
+        assert_eq!(json["todos"][0]["id"], id);
     }
 
     // --- add_todo -----------------------------------------------------------
@@ -1379,6 +1454,8 @@ mod tests {
                 status: None,
                 category: None,
                 due_before: None,
+                completed_since: None,
+                completed_until: None,
             }))
             .await
             .expect("no protocol error");
@@ -1502,6 +1579,8 @@ mod tests {
                 status: None,
                 category: None,
                 due_before: Some("irgendwann".into()),
+                completed_since: None,
+                completed_until: None,
             }))
             .await
             .expect("no protocol error");
@@ -1801,6 +1880,8 @@ mod tests {
                 status: None,
                 category: Some(long(super::MAX_CATEGORY_CHARS + 1)),
                 due_before: None,
+                completed_since: None,
+                completed_until: None,
             }))
             .await
             .expect("no protocol error");
