@@ -2,6 +2,11 @@
 
 Alle bemerkenswerten Änderungen an diesem Projekt werden in dieser Datei dokumentiert.
 
+## [0.24.0] - 2026-11-30
+
+### Hinzugefügt
+- **Erinnerungs-Protokoll:** Findet die tägliche Erinnerung fällige Aufgaben, hängt die Desktop-App eine Zeile an `reminders.jsonl` neben der Datenbank an – mit Tag, Zeitpunkt und den fälligen Aufgaben samt Titel, Kategorie, Status, Wiederholung, Fälligkeit und Beschreibung. Andere Programme (etwa claude-sessions) können so auf die Erinnerung reagieren, ohne die Datenbank zu lesen. Das Protokoll entsteht auch, wenn die Benachrichtigung abgeschaltet ist; Einträge älter als 30 Tage werden beim Start aufgeräumt.
+
 ## [0.23.1] - 2026-11-30
 
 ### Geändert

@@ -1,4 +1,4 @@
-export const APP_VERSION = "0.23.1";
+export const APP_VERSION = "0.24.0";
 
 export interface ChangelogEntry {
   version: string;
@@ -7,6 +7,13 @@ export interface ChangelogEntry {
 }
 
 export const CHANGELOG: ChangelogEntry[] = [
+  {
+    version: "0.24.0",
+    date: "2026-11-30",
+    changes: [
+      "Die Erinnerung an fällige Aufgaben schreibt ein Protokoll (reminders.jsonl), das andere Programme lesen können – auch bei abgeschalteter Benachrichtigung",
+    ],
+  },
   {
     version: "0.23.1",
     date: "2026-11-30",
