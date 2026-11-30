@@ -91,4 +91,9 @@ describe("sql migrations", () => {
     // Altbestand bleibt NULL -- kein UPDATE, das den Zeitpunkt aus created_at raet.
     expect(source).not.toMatch(/UPDATE todos SET completed_at/);
   });
+
+  it("gives todos a nullable recurrence column", () => {
+    expect(source).toContain("add_recurrence_to_todos");
+    expect(source).toContain("ALTER TABLE todos ADD COLUMN recurrence TEXT DEFAULT NULL;");
+  });
 });

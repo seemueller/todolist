@@ -33,7 +33,7 @@ use serde_json::json;
 use super::TodoServer;
 use super::echo::quoted;
 use super::slots::parse_slot;
-use super::store::{self, StoreError, TodoUpdate};
+use super::store::{self, NewTodo, StoreError, TodoUpdate};
 use crate::tags;
 
 // --- Antworten --------------------------------------------------------------
@@ -333,6 +333,11 @@ pub struct AddTodo {
     /// doppelte fallen weg. Hoechstens 20 Tags, je hoechstens 40 Zeichen,
     /// keine Steuerzeichen. Ohne Angabe hat die Aufgabe keine Tags.
     pub tags: Option<Vec<String>>,
+    /// Wiederholung: "daily", "weekdays" (Montag bis Freitag), "weekly",
+    /// "monthly" oder "yearly". Verlangt ein "due_date". Wird die Aufgabe
+    /// erledigt, entsteht automatisch die naechste mit demselben Inhalt,
+    /// faellig zum naechsten Termin ab heute. Ohne Angabe einmalig.
+    pub recurrence: Option<String>,
 }
 
 /// Eine Aenderung an einer Aufgabe. Nur die angegebenen Felder aendern sich.
@@ -385,6 +390,15 @@ pub struct UpdateTodo {
     /// true entfernt alle Tags; false und Weglassen lassen sie stehen. Nicht
     /// zusammen mit "tags" zu verwenden -- beides zugleich ist ein Fehler.
     pub clear_tags: Option<bool>,
+    /// Neue Wiederholung: "daily", "weekdays" (Montag bis Freitag), "weekly",
+    /// "monthly" oder "yearly". Die Aufgabe muss danach eine Faelligkeit
+    /// haben. Weglassen, null und "" lassen die Wiederholung unveraendert;
+    /// entfernt wird sie ausschliesslich ueber "clear_recurrence".
+    pub recurrence: Option<String>,
+    /// true macht die Aufgabe einmalig; false und Weglassen lassen die
+    /// Wiederholung stehen. Nicht zusammen mit "recurrence" zu verwenden --
+    /// beides zugleich ist ein Fehler.
+    pub clear_recurrence: Option<bool>,
 }
 
 /// Die zu loeschende Aufgabe.
@@ -443,7 +457,7 @@ pub struct BookTime {
 #[tool_router(vis = "pub(crate)")]
 impl TodoServer {
     #[tool(
-        description = "Listet die Aufgaben der TodoList-App, neueste zuerst, wahlweise nach Status, Kategorie, Faelligkeit und Erledigt-Tag gefiltert. Ohne Filter kommen alle Aufgaben. Jede Aufgabe enthaelt ihre Id, mit der \"update_todo\" und \"delete_todo\" arbeiten, ihre Tags und \"completed_at\": wann sie erledigt wurde (UTC, ISO 8601), oder null, wenn sie offen ist oder der Zeitpunkt unbekannt ist, weil sie vor dessen Einfuehrung erledigt wurde."
+        description = "Listet die Aufgaben der TodoList-App, neueste zuerst, wahlweise nach Status, Kategorie, Faelligkeit und Erledigt-Tag gefiltert. Ohne Filter kommen alle Aufgaben. Jede Aufgabe enthaelt ihre Id, mit der \"update_todo\" und \"delete_todo\" arbeiten, ihre Tags und \"completed_at\": wann sie erledigt wurde (UTC, ISO 8601), oder null, wenn sie offen ist oder der Zeitpunkt unbekannt ist, weil sie vor dessen Einfuehrung erledigt wurde. Dazu ihre Wiederholung (\"recurrence\", null heisst einmalig)."
     )]
     async fn list_todos(
         &self,
@@ -467,7 +481,7 @@ impl TodoServer {
     }
 
     #[tool(
-        description = "Legt eine neue Aufgabe an und gibt sie samt ihrer Id zurueck. Ohne weitere Angaben bekommt sie den Status \"todo\", den Typ \"task\", keine Faelligkeit und keine Kategorie. Eine Beschreibung ist optional und darf mehrere Zeilen haben. Tags sind optional."
+        description = "Legt eine neue Aufgabe an und gibt sie samt ihrer Id zurueck. Ohne weitere Angaben bekommt sie den Status \"todo\", den Typ \"task\", keine Faelligkeit und keine Kategorie. Eine Beschreibung ist optional und darf mehrere Zeilen haben. Tags sind optional. Mit \"recurrence\" (und einem \"due_date\") wird sie zur wiederkehrenden Aufgabe."
     )]
     async fn add_todo(
         &self,
@@ -490,21 +504,24 @@ impl TodoServer {
             Err(message) => return Ok(tool_error(message)),
         };
         self.respond_write(
-            store::add_todo_tagged(
+            store::create_todo(
                 &self.pool,
-                params.title.trim(),
-                non_empty(&params.due_date),
-                non_empty(&params.category),
-                params.description.as_deref(),
-                non_empty(&params.r#type),
-                &tags,
+                NewTodo {
+                    title: params.title.trim(),
+                    due_date: non_empty(&params.due_date),
+                    category: non_empty(&params.category),
+                    description: params.description.as_deref(),
+                    todo_type: non_empty(&params.r#type),
+                    tags: &tags,
+                    recurrence: non_empty(&params.recurrence),
+                },
             )
             .await,
         )
     }
 
     #[tool(
-        description = "Aendert eine bestehende Aufgabe und gibt sie danach zurueck. Es aendern sich ausschliesslich die angegebenen Felder; alles Weggelassene bleibt, wie es war -- auch ein Feld, das als null oder als leerer Text ankommt. Um eine Aufgabe abzuhaken, ist der Status auf \"done\" zu setzen. Geleert wird ausschliesslich ueber \"clear_description\", \"clear_due_date\", \"clear_category\" und \"clear_tags\". \"tags\" ersetzt die bisherigen Tags vollstaendig. Der Typ (\"bug\", \"task\", \"story\") laesst sich setzen, aber nicht leeren."
+        description = "Aendert eine bestehende Aufgabe und gibt sie danach zurueck. Es aendern sich ausschliesslich die angegebenen Felder; alles Weggelassene bleibt, wie es war -- auch ein Feld, das als null oder als leerer Text ankommt. Um eine Aufgabe abzuhaken, ist der Status auf \"done\" zu setzen. Geleert wird ausschliesslich ueber \"clear_description\", \"clear_due_date\", \"clear_category\", \"clear_tags\" und \"clear_recurrence\". \"tags\" ersetzt die bisherigen Tags vollstaendig. Der Typ (\"bug\", \"task\", \"story\") laesst sich setzen, aber nicht leeren. Wird eine wiederkehrende Aufgabe erledigt, entsteht ihre naechste; sie steht im Ergebnis unter \"follow_up\" (sonst null)."
     )]
     async fn update_todo(
         &self,
@@ -518,6 +535,7 @@ impl TodoServer {
             .filter(|text| !text.is_empty());
         let due_date = non_empty(&params.due_date);
         let category = non_empty(&params.category);
+        let recurrence = non_empty(&params.recurrence);
         // Ein leeres Array heisst "nicht angegeben", wie "" bei den Textfeldern.
         let tags = params.tags.as_deref().filter(|tags| !tags.is_empty());
         if tags.is_some() && params.clear_tags == Some(true) {
@@ -567,6 +585,15 @@ impl TodoServer {
                 "category",
                 "clear_category",
             )
+        })
+        .and_then(|()| {
+            check_not_both(
+                recurrence,
+                params.clear_recurrence,
+                "Die Wiederholung",
+                "recurrence",
+                "clear_recurrence",
+            )
         });
         if let Err(message) = checked {
             return Ok(tool_error(message));
@@ -583,8 +610,9 @@ impl TodoServer {
             } else {
                 checked_tags
             },
+            recurrence: set_or_clear(recurrence, params.clear_recurrence),
         };
-        self.respond_write(store::update_todo(&self.pool, params.id, update).await)
+        self.respond_write(store::update_todo_reporting(&self.pool, params.id, update).await)
     }
 
     #[tool(
@@ -882,6 +910,7 @@ mod tests {
                 category: Some("intern".into()),
                 r#type: None,
                 tags: None,
+                recurrence: None,
             }))
             .await
             .expect("no protocol error");
@@ -904,6 +933,7 @@ mod tests {
                 category: Some("Urlaub".into()),
                 r#type: None,
                 tags: None,
+                recurrence: None,
             }))
             .await
             .expect("an unknown category is not a protocol error");
@@ -1496,6 +1526,7 @@ mod tests {
                 category: None,
                 r#type: None,
                 tags: None,
+                recurrence: None,
             }))
             .await
             .expect("no protocol error");
@@ -1578,6 +1609,7 @@ mod tests {
                 category: Some("Kundenprojekt".into()),
                 r#type: None,
                 tags: None,
+                recurrence: None,
             }))
             .await
             .expect("an unknown category is not a protocol error");
@@ -1645,6 +1677,7 @@ mod tests {
                 category: None,
                 r#type: None,
                 tags: None,
+                recurrence: None,
             }))
             .await
             .expect("no protocol error");
@@ -1815,6 +1848,7 @@ mod tests {
             category: None,
             r#type: None,
             tags: None,
+            recurrence: None,
         }
     }
 
@@ -2004,6 +2038,7 @@ mod tests {
                 category: Some("Kunden\u{0}projekt".to_string()),
                 r#type: None,
                 tags: None,
+                recurrence: None,
             }))
             .await
             .expect("no protocol error");
@@ -2069,6 +2104,7 @@ mod tests {
                 category: None,
                 r#type: None,
                 tags: None,
+                recurrence: None,
             }))
             .await
             .expect("no protocol error");
@@ -2089,6 +2125,7 @@ mod tests {
                 category: None,
                 r#type: None,
                 tags: None,
+                recurrence: None,
             }))
             .await
             .expect("no protocol error");
@@ -2116,6 +2153,7 @@ mod tests {
                 category: None,
                 r#type: None,
                 tags: None,
+                recurrence: None,
             }))
             .await
             .expect("no protocol error");
@@ -2194,6 +2232,7 @@ mod tests {
                 category: None,
                 r#type: Some("bug".to_string()),
                 tags: None,
+                recurrence: None,
             }))
             .await
             .expect("no protocol error");
@@ -2211,6 +2250,7 @@ mod tests {
                 category: None,
                 r#type: None,
                 tags: None,
+                recurrence: None,
             }))
             .await
             .expect("no protocol error");
@@ -2228,6 +2268,7 @@ mod tests {
                 category: None,
                 r#type: Some("epic".to_string()),
                 tags: None,
+                recurrence: None,
             }))
             .await
             .expect("no protocol error");
@@ -2424,5 +2465,143 @@ mod tests {
             .await
             .expect("no protocol error");
         tool_error(&result, "clear_tags");
+    }
+
+    // --- Wiederkehrende Aufgaben -------------------------------------------
+
+    async fn insert_recurring(pool: &sqlx::Pool<sqlx::Sqlite>) -> i64 {
+        sqlx::query_scalar(
+            "INSERT INTO todos (title, created_at, due_date, recurrence)
+             VALUES ('Timesheet', '2026-01-02T00:00:00.000Z', '2999-01-04', 'weekly') RETURNING id",
+        )
+        .fetch_one(pool)
+        .await
+        .expect("insert todo")
+    }
+
+    #[tokio::test]
+    async fn list_todos_reports_the_recurrence() {
+        let (server, pool) = server().await;
+        insert_recurring(&pool).await;
+        let result = server
+            .list_todos(Parameters(super::ListTodos {
+                status: None,
+                category: None,
+                due_before: None,
+                completed_since: None,
+                completed_until: None,
+            }))
+            .await
+            .expect("no protocol error");
+        assert_eq!(ok_json(&result)["todos"][0]["recurrence"], "weekly");
+    }
+
+    #[tokio::test]
+    async fn add_todo_takes_a_recurrence_but_only_with_a_due_date() {
+        let (server, _pool) = server().await;
+        let result = server
+            .add_todo(Parameters(super::AddTodo {
+                recurrence: Some("monthly".into()),
+                ..add_todo_params("Ohne Datum")
+            }))
+            .await
+            .expect("no protocol error");
+        tool_error(&result, "due_date");
+
+        let result = server
+            .add_todo(Parameters(super::AddTodo {
+                due_date: Some("2026-12-31".into()),
+                recurrence: Some("monthly".into()),
+                ..add_todo_params("Reisekosten")
+            }))
+            .await
+            .expect("no protocol error");
+        assert_eq!(ok_json(&result)["recurrence"], "monthly");
+    }
+
+    #[tokio::test]
+    async fn update_todo_names_the_allowed_recurrences() {
+        let (server, pool) = server().await;
+        let id = insert_recurring(&pool).await;
+        let result = server
+            .update_todo(Parameters(super::UpdateTodo {
+                id,
+                recurrence: Some("biweekly".into()),
+                ..Default::default()
+            }))
+            .await
+            .expect("no protocol error");
+        tool_error(&result, "daily, weekdays, weekly, monthly, yearly");
+    }
+
+    #[tokio::test]
+    async fn update_todo_refuses_to_set_and_clear_the_recurrence() {
+        let (server, pool) = server().await;
+        let id = insert_recurring(&pool).await;
+        let result = server
+            .update_todo(Parameters(super::UpdateTodo {
+                id,
+                recurrence: Some("daily".into()),
+                clear_recurrence: Some(true),
+                ..Default::default()
+            }))
+            .await
+            .expect("no protocol error");
+        tool_error(&result, "clear_recurrence");
+    }
+
+    #[tokio::test]
+    async fn update_todo_clears_the_recurrence_with_the_flag() {
+        let (server, pool) = server().await;
+        let id = insert_recurring(&pool).await;
+        let result = server
+            .update_todo(Parameters(super::UpdateTodo {
+                id,
+                clear_recurrence: Some(true),
+                ..Default::default()
+            }))
+            .await
+            .expect("no protocol error");
+        assert!(ok_json(&result)["recurrence"].is_null());
+    }
+
+    #[tokio::test]
+    async fn completing_a_recurring_todo_reports_the_follow_up() {
+        let (server, pool) = server().await;
+        let id = insert_recurring(&pool).await;
+        let result = server
+            .update_todo(Parameters(super::UpdateTodo {
+                id,
+                status: Some("done".into()),
+                ..Default::default()
+            }))
+            .await
+            .expect("no protocol error");
+        let json = ok_json(&result);
+        assert_eq!(json["id"], id, "the todo itself stays flat in the result");
+        assert_eq!(json["status"], "done");
+        assert!(json["recurrence"].is_null());
+        assert_eq!(json["follow_up"]["title"], "Timesheet");
+        assert_eq!(json["follow_up"]["due_date"], "2999-01-11");
+        assert_eq!(json["follow_up"]["recurrence"], "weekly");
+        assert_eq!(json["follow_up"]["status"], "todo");
+    }
+
+    #[tokio::test]
+    async fn update_todo_reports_no_follow_up_for_a_one_off_todo() {
+        let (server, pool) = server().await;
+        let todo = store::add_todo(&pool, "T", None, None, None, None)
+            .await
+            .expect("add");
+        let result = server
+            .update_todo(Parameters(super::UpdateTodo {
+                id: todo.id,
+                status: Some("done".into()),
+                ..Default::default()
+            }))
+            .await
+            .expect("no protocol error");
+        let json = ok_json(&result);
+        assert!(json.get("follow_up").is_some_and(|v| v.is_null()));
     }
 }

@@ -84,6 +84,7 @@ function todo(id: number, title: string, overrides: Partial<Todo> = {}): Todo {
     category_name: null,
     category_color: null,
     board_order: 0,
+    recurrence: null,
     ...overrides,
   };
 }

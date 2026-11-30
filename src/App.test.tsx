@@ -3,7 +3,7 @@ import { render, screen, fireEvent, waitFor, act, within } from "@testing-librar
 import App from "./App";
 import * as db from "./db";
 import { debugLogs, clearDebugLogs, installDebugInterceptor } from "./debug";
-import type { Category, TodoType } from "./types";
+import type { Category, Recurrence, TodoType } from "./types";
 import { ACTIVE_TAG_FILTER_KEY, TAG_FILTERS_KEY } from "./listPrefs";
 
 const invokeMock = vi.fn();
@@ -81,7 +81,7 @@ vi.mock("./TimeTrackingView", () => ({
   TimeTrackingView: () => <p>Zeitansicht</p>,
 }));
 
-const todoBase = { description: "", type: "task" as TodoType, tags: [] as string[], due_date: null, category_id: null as number | null, category_name: null as string | null, category_color: null as string | null, status: "todo" as const, board_order: 0, completed_at: null as string | null };
+const todoBase = { description: "", type: "task" as TodoType, tags: [] as string[], due_date: null, category_id: null as number | null, category_name: null as string | null, category_color: null as string | null, status: "todo" as const, board_order: 0, completed_at: null as string | null, recurrence: null as Recurrence | null };
 
 const makeTodo = (overrides = {}) => ({
   id: 1,
@@ -207,6 +207,34 @@ describe("App", () => {
     await waitFor(() => {
       expect(db.toggleTodoDone).toHaveBeenCalledWith(1, true);
     });
+  });
+
+  it("zeigt die Folgeaufgabe einer wiederkehrenden Aufgabe sofort, ohne Nachladen", async () => {
+    const todo = makeTodo({ title: "Timesheet", due_date: "2026-11-30", recurrence: "weekly" });
+    const followUp = makeTodo({
+      id: 2,
+      title: "Timesheet naechste Woche",
+      due_date: "2026-12-07",
+      recurrence: "weekly",
+      created_at: "2026-11-30T09:00:00Z",
+    });
+    vi.mocked(db.listTodos).mockResolvedValue([todo]);
+    vi.mocked(db.toggleTodoDone).mockResolvedValue({
+      ...todo,
+      done: true,
+      status: "done",
+      recurrence: null,
+      followUp,
+    });
+
+    render(<App />);
+    await screen.findByText("Timesheet");
+    expect(screen.getByRole("img", { name: "Wiederholt sich wöchentlich" })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Timesheet als erledigt markieren" }));
+
+    expect(await screen.findByText("Timesheet naechste Woche")).toBeInTheDocument();
+    expect(db.listTodos).toHaveBeenCalledTimes(1);
   });
 
   it("deletes a todo", async () => {

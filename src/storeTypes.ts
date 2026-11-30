@@ -1,4 +1,4 @@
-import { Category, TimeKind, Todo, TodoStatus, TodoType } from "./types";
+import { Category, Recurrence, TimeKind, Todo, TodoStatus, TodoType } from "./types";
 import { DaySlot } from "./timeSlots";
 import { TimeSettings, TimeSlotRecord } from "./timeTypes";
 import { BackupData } from "./backupFormat";
@@ -41,7 +41,25 @@ export interface TodoFieldsPatch {
    * dieselben Werte noch einmal -- beide Schritte sind idempotent.
    */
   tags?: string[];
+  /**
+   * Wiederholung; `null` macht die Aufgabe einmalig, fehlend laesst sie
+   * stehen. Die Stores pruefen nicht, ob eine Faelligkeit da ist -- das
+   * erzwingt das Detailfenster, an der MCP-Grenze `tools.rs`. Fehlt sie beim
+   * Erledigen trotzdem, rechnet `nextDueDate` ab heute.
+   */
+  recurrence?: Recurrence | null;
 }
+
+/**
+ * Was ein Statuswechsel zurueckgibt: die geaenderte Aufgabe -- und, falls das
+ * Erledigen einer wiederkehrenden Aufgabe eine Folgeaufgabe erzeugt hat, diese
+ * unter `followUp`. Ohne Folgeaufgabe fehlt das Feld ganz (nicht `undefined`
+ * als Schluessel), damit bestehende Vergleiche mit `toEqual` weiter tragen.
+ * Additiv statt eines eigenen Rueckgabeobjekts, damit kein bestehender
+ * Aufrufer umgebaut werden muss; wer das Ergebnis in den React-State legt,
+ * streift `followUp` vorher ab.
+ */
+export type StatusResult = Todo & { followUp?: Todo };
 
 /**
  * Everything db.ts needs from a storage backend. Every implementation must keep
@@ -89,8 +107,20 @@ export interface TodoStore {
    * unveraendert, jeder andere Status leert ihn -- im selben Schreibvorgang wie
    * den Status. Lehnt mit `Todo <id> not found` ab, wenn `id` kein bestehendes
    * Todo referenziert — als Promise-Rejection, nie als synchroner throw.
+   *
+   * **Erledigen einer wiederkehrenden Aufgabe.** Gilt hier, in
+   * `updateTodoStatusAndOrder` und in `toggleTodoDone` gleich: wechselt eine
+   * Aufgabe mit `recurrence` von nicht-erledigt nach "done", verliert sie ihre
+   * `recurrence`, und in demselben Schreibvorgang entsteht eine neue Aufgabe
+   * mit Titel, Beschreibung, Typ, Kategorie, Tags und `recurrence` der alten,
+   * Status "todo", `board_order` 0, `completed_at` null, Faelligkeit nach `nextDueDate` (types.ts)
+   * ab der bisherigen Faelligkeit und dem lokalen Heute. Sie kommt als
+   * `followUp` zurueck (siehe `StatusResult`). Eine schon erledigte Aufgabe
+   * erneut zu erledigen erzeugt nichts. Im SQL-Store geht jedes Erledigen
+   * ueber den Tauri-Command `complete_todo`, weil diese Schritte nur dort
+   * eine Transaktion bilden.
    */
-  updateTodoStatus(id: number, status: TodoStatus): Promise<Todo>;
+  updateTodoStatus(id: number, status: TodoStatus): Promise<StatusResult>;
   /**
    * Setzt nur den Platz der Karte in ihrer Brett-Spalte. Kleiner Wert heisst
    * weiter oben; den Wert selbst rechnet `computeBoardOrder` in types.ts aus.
@@ -105,11 +135,13 @@ export interface TodoStore {
    * Stelle aufblitzen, und ein Fehler dazwischen liesse sie halb verschoben
    * zurueck. Haelt `done` konsistent zu `status` ("done" <=> done === true)
    * und pflegt `completed_at` wie `updateTodoStatus`; lehnt mit `Todo <id> not found` ab, wenn `id` kein bestehendes Todo
-   * referenziert — als Promise-Rejection, nie als synchroner throw.
+   * referenziert — als Promise-Rejection, nie als synchroner throw. Erledigt
+   * der Zug eine wiederkehrende Aufgabe, gilt die Regel bei
+   * `updateTodoStatus`; die Folgeaufgabe startet mit `board_order` 0.
    */
-  updateTodoStatusAndOrder(id: number, status: TodoStatus, order: number): Promise<Todo>;
-  /** Haelt `status` konsistent zu `done` ("todo" beim Wiederoeffnen) und pflegt `completed_at` wie `updateTodoStatus`; lehnt mit `Todo <id> not found` ab, wenn `id` kein bestehendes Todo referenziert — als Promise-Rejection, nie als synchroner throw. */
-  toggleTodoDone(id: number, done: boolean): Promise<Todo>;
+  updateTodoStatusAndOrder(id: number, status: TodoStatus, order: number): Promise<StatusResult>;
+  /** Haelt `status` konsistent zu `done` ("todo" beim Wiederoeffnen) und pflegt `completed_at` wie `updateTodoStatus`; lehnt mit `Todo <id> not found` ab, wenn `id` kein bestehendes Todo referenziert — als Promise-Rejection, nie als synchroner throw. Erledigen einer wiederkehrenden Aufgabe: siehe `updateTodoStatus`. */
+  toggleTodoDone(id: number, done: boolean): Promise<StatusResult>;
   /** Legt die Aufgabe in den Papierkorb (setzt `deleted_at`); eine unbekannte oder bereits abgelegte Id bleibt folgenlos. Endgueltig entfernt erst `purgeTodo`. */
   deleteTodo(id: number): Promise<number>;
   /**

@@ -45,6 +45,7 @@ function todo(id: number, over: Partial<Todo>): Todo {
     category_name: null,
     category_color: null,
     board_order: 0,
+    recurrence: null,
     ...over,
   };
 }

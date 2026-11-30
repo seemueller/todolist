@@ -30,6 +30,7 @@ function makeTodo(overrides: Partial<Todo> = {}): Todo {
     category_name: null,
     category_color: null,
     board_order: 0,
+    recurrence: null,
     ...overrides,
   };
 }
@@ -318,6 +319,48 @@ describe("TodoDetailModal", () => {
 
     await waitFor(() => {
       expect(onSave).toHaveBeenCalledWith(7, { dueDate: null });
+    });
+  });
+
+  it("sichert eine gewaehlte Wiederholung", async () => {
+    const { onSave } = renderModal({ due_date: "2026-09-20" });
+
+    fireEvent.change(screen.getByLabelText("Wiederholung"), { target: { value: "monthly" } });
+    fireEvent.click(screen.getByRole("button", { name: /Sichern/i }));
+
+    await waitFor(() => {
+      expect(onSave).toHaveBeenCalledWith(7, { recurrence: "monthly" });
+    });
+  });
+
+  it("setzt die Faelligkeit auf heute, wenn ohne Datum eine Wiederholung gewaehlt wird", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 10, 30, 9, 0));
+    try {
+      const { onSave } = renderModal({ due_date: null });
+
+      fireEvent.change(screen.getByLabelText("Wiederholung"), { target: { value: "weekdays" } });
+      expect(screen.getByLabelText(/Fällig/i)).toHaveValue("2026-11-30");
+      fireEvent.click(screen.getByRole("button", { name: /Sichern/i }));
+
+      await waitFor(() => {
+        expect(onSave).toHaveBeenCalledWith(7, { dueDate: "2026-11-30", recurrence: "weekdays" });
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("macht die Aufgabe einmalig, wenn die Faelligkeit geleert wird", async () => {
+    const { onSave } = renderModal({ due_date: "2026-09-20", recurrence: "weekly" });
+    expect(screen.getByLabelText("Wiederholung")).toHaveValue("weekly");
+
+    fireEvent.change(screen.getByLabelText(/Fällig/i), { target: { value: "" } });
+    expect(screen.getByLabelText("Wiederholung")).toHaveValue("");
+    fireEvent.click(screen.getByRole("button", { name: /Sichern/i }));
+
+    await waitFor(() => {
+      expect(onSave).toHaveBeenCalledWith(7, { dueDate: null, recurrence: null });
     });
   });
 

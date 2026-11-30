@@ -29,6 +29,7 @@ export {
   PencilIcon,
   PlusIcon,
   ReviewIcon,
+  RepeatIcon,
   SlidersIcon,
   TagIcon,
   TrashIcon,
@@ -47,6 +48,12 @@ export type { CategorySelectProps } from "./CategorySelect";
 
 export { TypeSelect } from "./TypeSelect";
 export type { TypeSelectProps } from "./TypeSelect";
+
+export { RecurrenceSelect } from "./RecurrenceSelect";
+export type { RecurrenceSelectProps } from "./RecurrenceSelect";
+
+export { RecurrenceMark } from "./RecurrenceMark";
+export type { RecurrenceMarkProps } from "./RecurrenceMark";
 
 export { TypeFilterBar } from "./TypeFilterBar";
 export type { TypeFilterBarProps, TypeFilterValue } from "./TypeFilterBar";

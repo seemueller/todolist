@@ -19,7 +19,8 @@ import {
 } from "./types";
 import { invoke } from "@tauri-apps/api/core";
 import { getDb } from "./sqlClient";
-import { TodoStore, TodoFieldsPatch } from "./storeTypes";
+import { toDateKey } from "./timeSlots";
+import { TodoStore, TodoFieldsPatch, StatusResult } from "./storeTypes";
 // Die SQL-Fassung von nextCompletedAt -- dieselbe Datei liest der MCP-Store in
 // Rust, und sein Test schickt completed_cases.json durch eine echte SQLite.
 import COMPLETED_AT_TEMPLATE from "../src-tauri/src/completed_at.sql?raw";
@@ -41,7 +42,7 @@ export function completedAtSql(statusParam: string, nowParam: string): string {
 // liefert fuer eine Aufgabe ohne Tags "[]"; fromRow parst und sortiert.
 const TODO_COLUMNS = `
   t.id, t.title, t.description, t.done, t.status, t.type, t.created_at,
-  t.completed_at, t.due_date, t.category_id, t.board_order,
+  t.completed_at, t.due_date, t.category_id, t.board_order, t.recurrence,
   c.name AS category_name, c.color AS category_color,
   (SELECT json_group_array(tt.name) FROM todo_tags tt WHERE tt.todo_id = t.id) AS tags
 `;
@@ -128,6 +129,7 @@ async function updateTodoFields(id: number, patch: TodoFieldsPatch): Promise<Tod
   if (patch.type !== undefined) set("type", patch.type);
   if (patch.dueDate !== undefined) set("due_date", patch.dueDate);
   if (patch.categoryId !== undefined) set("category_id", patch.categoryId);
+  if (patch.recurrence !== undefined) set("recurrence", patch.recurrence);
 
   const db = await getDb();
   // Kein UPDATE ohne SET-Liste, das waere ein Syntaxfehler -- ein Patch nur
@@ -155,11 +157,45 @@ async function updateTodoFields(id: number, patch: TodoFieldsPatch): Promise<Tod
   return selectTodo(id);
 }
 
-function updateTodoStatus(id: number, status: TodoStatus): Promise<Todo> {
+/**
+ * Jedes Erledigen geht ueber den Tauri-Command `complete_todo`, auch ohne
+ * Wiederholung: Status setzen, `recurrence` leeren, Folgeaufgabe anlegen und
+ * Tags kopieren sind mehrere Anweisungen, und tauri-plugin-sql kennt keine
+ * Transaktion ueber mehrere Aufrufe (siehe AGENTS.md). Ein Pfad statt zweier,
+ * damit es keine Erledigt-Variante gibt, die die Folgeaufgabe vergisst.
+ *
+ * `completed_at` setzt der Command nach derselben Regel (`completed_at.sql`),
+ * der Zeitpunkt kommt dort aus SQLite.
+ *
+ * `order` null laesst den Platz der Karte stehen. "Heute" kommt von hier, aus
+ * der lokalen Uhr des Fensters -- dieselbe, nach der die Liste "heute faellig"
+ * entscheidet.
+ */
+async function completeTodo(id: number, order: number | null): Promise<StatusResult> {
+  let followUpId: number | null;
+  try {
+    followUpId = await invoke<number | null>("complete_todo", {
+      id,
+      boardOrder: order,
+      today: toDateKey(new Date()),
+    });
+  } catch (e) {
+    // invoke lehnt mit dem nackten String ab ("Todo <id> not found").
+    throw new Error(String(e));
+  }
+  const todo = await selectTodo(id);
+  if (followUpId === null || followUpId === undefined) return todo;
+  return { ...todo, followUp: await selectTodo(followUpId) };
+}
+
+// Nicht erledigt: ein UPDATE ueber das Plugin, `completed_at` nach der Regel
+// (leert ihn). "done" geht ueber completeTodo.
+function updateTodoStatus(id: number, status: TodoStatus): Promise<StatusResult> {
+  if (status === "done") return completeTodo(id, null);
   return updateColumn(
     id,
     `UPDATE todos SET status = $1, done = $2, completed_at = ${completedAtSql("$1", "$3")} WHERE id = $4`,
-    [status, status === "done" ? 1 : 0, new Date().toISOString()]
+    [status, 0, new Date().toISOString()]
   );
 }
 
@@ -174,15 +210,16 @@ function updateTodoStatusAndOrder(
   id: number,
   status: TodoStatus,
   order: number
-): Promise<Todo> {
+): Promise<StatusResult> {
+  if (status === "done") return completeTodo(id, order);
   return updateColumn(
     id,
     `UPDATE todos SET status = $1, done = $2, board_order = $3, completed_at = ${completedAtSql("$1", "$4")} WHERE id = $5`,
-    [status, status === "done" ? 1 : 0, order, new Date().toISOString()]
+    [status, 0, order, new Date().toISOString()]
   );
 }
 
-function toggleTodoDone(id: number, done: boolean): Promise<Todo> {
+function toggleTodoDone(id: number, done: boolean): Promise<StatusResult> {
   return updateTodoStatus(id, done ? "done" : "todo");
 }
 

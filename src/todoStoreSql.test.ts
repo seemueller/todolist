@@ -68,13 +68,13 @@ describe("sqlTodoStore", () => {
 
   it("writes done and status together", async () => {
     execute.mockResolvedValue({ rowsAffected: 1 });
-    select.mockResolvedValue([{ ...ROW, status: "done", done: 1 }]);
+    select.mockResolvedValue([{ ...ROW, status: "in_progress", done: 0 }]);
 
-    const updated = await sqlTodoStore.updateTodoStatus(7, "done");
+    const updated = await sqlTodoStore.updateTodoStatus(7, "in_progress");
 
     expect(execute.mock.calls[0][0]).toContain("SET status = $1, done = $2");
-    expect(execute.mock.calls[0][1]).toEqual(["done", 1, expect.any(String), 7]);
-    expect(updated.done).toBe(true);
+    expect(execute.mock.calls[0][1]).toEqual(["in_progress", 0, expect.any(String), 7]);
+    expect(updated.done).toBe(false);
   });
 
   describe("completed_at im SQLite-Store", () => {
@@ -94,16 +94,32 @@ describe("sqlTodoStore", () => {
       expect(todo.completed_at).toBe(NOW);
     });
 
-    it("setzt den Zeitpunkt im selben UPDATE wie den Status", async () => {
+    // Nach "done" schreibt nicht das Plugin, sondern der Command complete_todo
+    // -- dort setzt derselbe Ausdruck aus completed_at.sql den Zeitpunkt im
+    // selben UPDATE wie den Status (Rust-Test
+    // completing_sets_completed_at_and_the_follow_up_starts_without_one).
+    it("erledigt ueber complete_todo statt ueber ein UPDATE des Plugins", async () => {
+      invoke.mockReset();
+      invoke.mockResolvedValue(null);
+      select.mockResolvedValue([{ ...ROW, status: "done", done: 1, completed_at: NOW }]);
+
+      const updated = await sqlTodoStore.updateTodoStatus(7, "done");
+
+      expect(execute).not.toHaveBeenCalled();
+      expect(invoke).toHaveBeenCalledWith("complete_todo", expect.objectContaining({ id: 7 }));
+      expect(updated.completed_at).toBe(NOW);
+    });
+
+    it("leert den Zeitpunkt im selben UPDATE wie den Status", async () => {
       execute.mockResolvedValue({ rowsAffected: 1 });
       select.mockResolvedValue([ROW]);
 
-      await sqlTodoStore.updateTodoStatus(7, "done");
+      await sqlTodoStore.updateTodoStatus(7, "in_progress");
 
       const [sql, params] = execute.mock.calls[0];
       expect(execute).toHaveBeenCalledTimes(1);
       expect(sql).toContain(`completed_at = ${completedAtSql("$1", "$3")} WHERE id = $4`);
-      expect(params).toEqual(["done", 1, NOW, 7]);
+      expect(params).toEqual(["in_progress", 0, NOW, 7]);
     });
 
     it("toggleTodoDone geht denselben Weg, auch beim Wiederoeffnen", async () => {
@@ -656,16 +672,16 @@ describe("sqlTodoStore", () => {
 
   it("writes status, done and position in a single statement", async () => {
     execute.mockResolvedValue({ rowsAffected: 1 });
-    select.mockResolvedValue([{ ...ROW, status: "done", done: 1, board_order: 3 }]);
+    select.mockResolvedValue([{ ...ROW, status: "waiting", done: 0, board_order: 3 }]);
 
-    const updated = await sqlTodoStore.updateTodoStatusAndOrder(7, "done", 3);
+    const updated = await sqlTodoStore.updateTodoStatusAndOrder(7, "waiting", 3);
 
     const [sql, params] = execute.mock.calls[0];
     expect(execute).toHaveBeenCalledTimes(1);
     expect(sql).toContain("SET status = $1, done = $2, board_order = $3");
     expect(sql).toContain(`completed_at = ${completedAtSql("$1", "$4")} WHERE id = $5`);
-    expect(params).toEqual(["done", 1, 3, expect.any(String), 7]);
-    expect(updated.done).toBe(true);
+    expect(params).toEqual(["waiting", 0, 3, expect.any(String), 7]);
+    expect(updated.done).toBe(false);
   });
 
   it("rejects an unknown id on both new writes", async () => {
@@ -796,5 +812,93 @@ describe("sqlTodoStore tags", () => {
     const sql = select.mock.calls[0][0] as string;
     expect(sql).toContain("FROM todo_tags");
     expect(sql).not.toContain("deleted_at");
+  });
+});
+
+describe("Erledigen und wiederkehrende Aufgaben im SQLite-Store", () => {
+  beforeEach(() => {
+    select.mockReset();
+    execute.mockReset();
+    invoke.mockReset();
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 10, 30, 9, 0));
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("erledigt ueber den Command complete_todo, nicht ueber ein UPDATE", async () => {
+    invoke.mockResolvedValue(null);
+    select.mockResolvedValue([{ ...ROW, status: "done", done: 1 }]);
+
+    const updated = await sqlTodoStore.toggleTodoDone(7, true);
+
+    expect(execute).not.toHaveBeenCalled();
+    expect(invoke).toHaveBeenCalledWith("complete_todo", {
+      id: 7,
+      boardOrder: null,
+      today: "2026-11-30",
+    });
+    expect(updated.done).toBe(true);
+    expect("followUp" in updated).toBe(false);
+  });
+
+  it("reicht beim Zug aufs Brett den Platz mit", async () => {
+    invoke.mockResolvedValue(null);
+    select.mockResolvedValue([{ ...ROW, status: "done", done: 1, board_order: 3 }]);
+
+    await sqlTodoStore.updateTodoStatusAndOrder(7, "done", 3);
+
+    expect(invoke).toHaveBeenCalledWith("complete_todo", {
+      id: 7,
+      boardOrder: 3,
+      today: "2026-11-30",
+    });
+  });
+
+  it("liest die Folgeaufgabe nach und meldet sie als followUp", async () => {
+    invoke.mockResolvedValue(8);
+    select
+      .mockResolvedValueOnce([{ ...ROW, status: "done", done: 1, recurrence: null }])
+      .mockResolvedValueOnce([
+        { ...ROW, id: 8, due_date: "2026-12-07", recurrence: "weekly", tags: JSON.stringify(["zeit"]) },
+      ]);
+
+    const result = await sqlTodoStore.updateTodoStatus(7, "done");
+
+    expect(result.id).toBe(7);
+    expect(result.recurrence).toBeNull();
+    expect(result.followUp).toMatchObject({
+      id: 8,
+      due_date: "2026-12-07",
+      recurrence: "weekly",
+      tags: ["zeit"],
+    });
+    expect(select.mock.calls[1][1]).toEqual([8]);
+  });
+
+  it("macht aus der Ablehnung des Commands einen Error", async () => {
+    invoke.mockRejectedValue("Todo 7 not found");
+
+    await expect(sqlTodoStore.toggleTodoDone(7, true)).rejects.toThrow("Todo 7 not found");
+    expect(select).not.toHaveBeenCalled();
+  });
+
+  it("schreibt die Wiederholung ueber updateTodoFields", async () => {
+    execute.mockResolvedValue({ rowsAffected: 1 });
+    select.mockResolvedValue([{ ...ROW, recurrence: "monthly" }]);
+
+    const updated = await sqlTodoStore.updateTodoFields(7, { recurrence: "monthly" });
+
+    expect(execute.mock.calls[0][0]).toContain("recurrence = $1");
+    expect(execute.mock.calls[0][1]).toEqual(["monthly", 7]);
+    expect(updated.recurrence).toBe("monthly");
+  });
+
+  it("liest recurrence in der Spaltenliste mit", async () => {
+    select.mockResolvedValue([ROW]);
+    await sqlTodoStore.listTodos();
+    expect(select.mock.calls[0][0]).toContain("t.recurrence");
   });
 });

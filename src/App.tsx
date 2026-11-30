@@ -44,7 +44,7 @@ import {
   type TypeFilter,
 } from "./listPrefs";
 import { isTauri } from "./sqlClient";
-import type { TodoFieldsPatch } from "./storeTypes";
+import type { StatusResult, TodoFieldsPatch } from "./storeTypes";
 import { matchesTagFilter, type TagFilter } from "./tagFilter";
 import { CATEGORY_COLORS, Category, TODO_TYPE_LABELS, computeBoardOrder, matchesSearch, isDueToday, isDueUpcoming, isOverdue, needsRebalance, normalizeTags, rebalanceBoardOrders, sortBoardTodos, sortCategories, sortTodos, type TimeKind, Todo, TodoStatus, type TodoType } from "./types";
 import { APP_VERSION, CHANGELOG } from "./version";
@@ -92,6 +92,7 @@ import {
   ListViewIcon,
   Modal,
   NoteIcon,
+  RecurrenceMark,
   PencilIcon,
   PlusIcon,
   TagChip,
@@ -492,12 +493,24 @@ function App({ migrationError = null }: AppProps) {
       setTimeout(() => setBurstId(null), 800);
     }
     try {
-      const updated = await toggleTodoDone(todo.id, !todo.done);
-      setTodos((prev) => prev.map((t) => (t.id === updated.id ? updated : t)));
+      applyStatusResult(await toggleTodoDone(todo.id, !todo.done));
       setError(null);
     } catch (err) {
       setError(String(err));
     }
+  }
+
+  /**
+   * Legt das Ergebnis eines Statuswechsels in den State: die Aufgabe ersetzt
+   * ihren alten Stand, eine beim Erledigen entstandene Folgeaufgabe kommt
+   * vorne dazu -- ohne Nachladen. `followUp` wird abgestreift, damit es nicht
+   * an der Aufgabe im State haengen bleibt.
+   */
+  function applyStatusResult({ followUp, ...updated }: StatusResult) {
+    setTodos((prev) => {
+      const next = prev.map((t) => (t.id === updated.id ? updated : t));
+      return followUp ? sortTodos([followUp, ...next]) : next;
+    });
   }
 
   async function handleDelete(id: number) {
@@ -657,11 +670,12 @@ function App({ migrationError = null }: AppProps) {
         setTodos((prev) => prev.map((t) => written.find((w) => w.id === t.id) ?? t));
       } else {
         const order = computeBoardOrder(before, after);
-        const updated =
-          dragged.status === targetStatus
-            ? await updateTodoBoardOrder(todoId, order)
-            : await updateTodoStatusAndOrder(todoId, targetStatus, order);
-        setTodos((prev) => prev.map((t) => (t.id === updated.id ? updated : t)));
+        if (dragged.status === targetStatus) {
+          const updated = await updateTodoBoardOrder(todoId, order);
+          setTodos((prev) => prev.map((t) => (t.id === updated.id ? updated : t)));
+        } else {
+          applyStatusResult(await updateTodoStatusAndOrder(todoId, targetStatus, order));
+        }
       }
 
       // Das Feuerwerk gehoert an den Wechsel nach "erledigt", nicht an jedes
@@ -1127,6 +1141,7 @@ function App({ migrationError = null }: AppProps) {
                   </DueDateBadge>
                 )}
 
+                {todo.recurrence && <RecurrenceMark recurrence={todo.recurrence} />}
                 <ChecklistBadge description={todo.description} />
 
                 <TypeBadge type={todo.type} />
@@ -1334,6 +1349,7 @@ function App({ migrationError = null }: AppProps) {
                                 {formatDate(todo.due_date)}
                               </DueDateBadge>
                             )}
+                            {todo.recurrence && <RecurrenceMark recurrence={todo.recurrence} />}
                             {todo.category_name && (
                               <CategoryBadge variant="kanban" color={todo.category_color}>
                                 {todo.category_name}

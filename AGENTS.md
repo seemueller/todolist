@@ -54,7 +54,7 @@ diese Klasse setzen, sonst schalten `1`/`2`/`3` dahinter die Ansicht um.
 
 ## Test Files
 
-- `src/types.test.ts` — unit tests for type utilities (`fromRow`, `compareCategoryNames`, `matchesSearch`), `normalizeTag` gegen `src-tauri/src/tag_cases.json` und `nextCompletedAt` gegen `src-tauri/src/completed_cases.json`
+- `src/types.test.ts` — unit tests for type utilities (`fromRow`, `compareCategoryNames`, `matchesSearch`), `normalizeTag` gegen `src-tauri/src/tag_cases.json`, `nextCompletedAt` gegen `src-tauri/src/completed_cases.json` und `nextDueDate` gegen `src-tauri/src/recurrence_cases.json`
 - `src/timeSlots.test.ts` — unit tests for the time-tracking domain logic
 - `src/timeCsv.test.ts` — unit tests for the CSV export
 - `src/timeTodos.test.ts` — welche Aufgaben ein Zeitblock anbietet und wie eine gebuchte (auch gelöschte) Aufgabe heißt
@@ -73,6 +73,7 @@ diese Klasse setzen, sonst schalten `1`/`2`/`3` dahinter die Ansicht um.
 - `src/ui/ChecklistBadge.test.tsx` — der Fortschritt „2/5" in Zeile und Karte
 - `src/ui/TypeBadge.test.tsx` — das Badge des Aufgabentyps: Farbklasse statt Inline-Style
 - `src/ui/TypeSelect.test.tsx` — das Auswahlfeld des Aufgabentyps
+- `src/ui/RecurrenceSelect.test.tsx` — Auswahl der Wiederholung und das Wiederholungs-Symbol
 - `src/ui/TagChip.test.tsx` — das Tag-Etikett
 - `src/ui/TagFilterSelect.test.tsx` — die Auswahl des Tag-Filters
 - `src/main.test.tsx` — checks that the migration runs before the first render
@@ -104,6 +105,10 @@ Stand unverändert lässt.
 `src-tauri/src/tags.rs` prüft die Tag-Regel gegen dieselbe Tabelle wie
 `types.test.ts`; `src-tauri/src/mcp/store.rs` schickt `completed_cases.json`
 durch `update_todo` und damit durch den SQL-Ausdruck aus `completed_at.sql`.
+`src-tauri/src/recurrence.rs` prüft die Wiederholungsregel gegen
+`recurrence_cases.json`. `complete_todo_tx` ist getestet samt Folgeaufgabe,
+`completed_at`, Papierkorb, Doppel-Erledigen und einem Fehler beim Kopieren
+der Tags, der alles unverändert lässt.
 
 ## Persistenz
 
@@ -171,11 +176,25 @@ Anzeige gebuchter Aufgaben (Papierkorb, gelöscht) regelt `src/timeTodos.ts`.
 wie `created_at`; Altbestand bleibt `NULL`, nie aus `created_at` geraten. Die
 Regel ist `nextCompletedAt` in `types.ts` (nach "done": jetzt; "done" → "done":
 unverändert; sonst `NULL`). Der SQL-Store und der MCP-Store wenden sie als
-CASE-Ausdruck im selben UPDATE wie den Status an — beide lesen ihn aus
+CASE-Ausdruck im selben UPDATE wie den Status an (das Erledigen im SQL-Store
+im Command `complete_todo_tx`, Folgeaufgaben starten mit `NULL`) — alle lesen ihn aus
 **einer** Datei, `src-tauri/src/completed_at.sql` (TS per `?raw`, Rust per
 `include_str!`). Wer die Regel ändert, ändert Funktion, SQL-Datei und
 `completed_cases.json`. Der **Tag** eines Zeitpunkts ist immer der lokale
 (`completedDayKey`, in SQL `date(completed_at, 'localtime')`).
+**Wiederkehrende Aufgaben** tragen `todos.recurrence` (`daily`, `weekdays`,
+`weekly`, `monthly`, `yearly`, sonst `NULL`). Wer eine solche Aufgabe von
+nicht-erledigt nach erledigt setzt, bekommt in demselben Schreibvorgang die
+Folgeaufgabe; die erledigte verliert ihre Wiederholung. Die nächste Fälligkeit
+rechnet `nextDueDate` (`types.ts`) bzw. `recurrence::next_due_date` (Rust),
+beide gegen `src-tauri/src/recurrence_cases.json`. Im SQL-Store geht **jedes**
+Erledigen über den Tauri-Command `complete_todo` — ein neuer Erledigt-Pfad, der
+daran vorbeischreibt, vergisst die Folgeaufgabe. Wer beim Erledigen etwas
+mitschreiben will (wie `completed_at`), ergänzt es in `complete_todo_tx` (`lib.rs`), in
+`writeStatus` (`todoStoreLocal.ts`) und in `update_todo_reporting` (MCP). Die Statusfunktionen geben
+`StatusResult` zurück; die Folgeaufgabe steht dort unter `followUp`. Erledigen
+hat kein Undo: Wieder-Öffnen lässt die Folgeaufgabe stehen. Begründungen in
+`docs/superpowers/specs/2026-11-30-wiederkehrende-aufgaben-design.md`.
 
 **Tags** liegen in `todo_tags(todo_id, name)`, ohne eigene Tabelle `tags`. Was
 ein Tag ist, entscheidet `normalizeTag` in `types.ts` — und zum zweiten Mal
@@ -279,6 +298,16 @@ inklusiv, lokaler Kalendertag). Ein gesetzter Filter lässt Aufgaben ohne
 Zeitpunkt weg; ein kaputtes Datum oder `since` nach `until` ist ein
 Tool-Fehler, der den Parameter nennt. `update_todo` mit `status` pflegt
 `completed_at` nach derselben Regel wie die Oberfläche.
+Eine Aufgabe trägt außerdem eine **Wiederholung** (`recurrence`). `list_todos`
+liefert sie, `add_todo` nimmt sie nur zusammen mit `due_date`, `update_todo`
+setzt sie mit `recurrence` und leert sie ausschließlich mit
+`clear_recurrence: true` — beides zugleich ist ein Tool-Fehler, ein unbekannter
+Wert auch (die Meldung nennt die fünf erlaubten). Hätte die Aufgabe nach dem
+Aufruf eine Wiederholung, aber keine Fälligkeit, ist das ebenfalls ein
+Tool-Fehler; das trifft auch `clear_due_date` an einer wiederkehrenden Aufgabe.
+Setzt `update_todo` eine wiederkehrende Aufgabe auf `done`, entsteht die
+Folgeaufgabe in derselben Transaktion („heute" ist `date('now','localtime')`)
+und steht im Ergebnis unter `follow_up`, sonst `null`.
 
 **Der Token steht in der Datenbank**, in `app_settings` unter dem Schlüssel
 `mcp_token`, und entsteht beim ersten Start (32 Zufallsbytes, base64url). Die

@@ -1,5 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
+  nextDueDate,
+  toRecurrence,
   fromRow,
   fromCategoryRow,
   TodoRow,
@@ -69,6 +71,7 @@ describe("fromRow", () => {
       category_name: null,
       category_color: null,
       board_order: 0,
+      recurrence: null,
     });
   });
 
@@ -262,6 +265,7 @@ describe("sortTodos", () => {
     category_name: null,
     category_color: null,
     board_order: 0,
+    recurrence: null,
   });
 
   it("orders by created_at, newest first", () => {
@@ -369,6 +373,7 @@ describe("sortBoardTodos", () => {
     category_name: null,
     category_color: null,
     board_order: 0,
+    recurrence: null,
     ...over,
   });
 
@@ -495,6 +500,46 @@ const TAG_CASES = JSON.parse(
 describe("normalizeTag", () => {
   it.each(TAG_CASES)("normalisiert $input", ({ input, output }) => {
     expect(normalizeTag(input)).toBe(output);
+  });
+});
+
+// Dieselbe Tabelle prueft src-tauri/src/recurrence.rs -- Oberflaeche und MCP
+// muessen dieselbe Folgeaufgabe erzeugen.
+const RECURRENCE_CASES = JSON.parse(
+  readFileSync(new NodeURL("../src-tauri/src/recurrence_cases.json", import.meta.url), "utf8")
+) as { due: string | null; recurrence: string; today: string; next: string | null }[];
+
+describe("nextDueDate", () => {
+  it.each(RECURRENCE_CASES)(
+    "$recurrence ab $due am $today -> $next",
+    ({ due, recurrence, today, next }) => {
+      expect(nextDueDate(due, recurrence, today)).toBe(next);
+    }
+  );
+});
+
+describe("toRecurrence", () => {
+  it("nimmt die fuenf Werte und macht alles andere einmalig", () => {
+    expect(toRecurrence("weekly")).toBe("weekly");
+    expect(toRecurrence("weekdays")).toBe("weekdays");
+    expect(toRecurrence("hourly")).toBeNull();
+    expect(toRecurrence(undefined)).toBeNull();
+    expect(toRecurrence(null)).toBeNull();
+  });
+
+  it("fromRow liest einen alten Eintrag ohne Spalte als einmalig", () => {
+    const row: TodoRow = {
+      id: 1,
+      title: "Alt",
+      done: 0,
+      created_at: "2026-01-01T00:00:00.000Z",
+      due_date: null,
+      category_id: null,
+      category_name: null,
+      category_color: null,
+    };
+    expect(fromRow(row).recurrence).toBeNull();
+    expect(fromRow({ ...row, recurrence: "monthly" }).recurrence).toBe("monthly");
   });
 });
 

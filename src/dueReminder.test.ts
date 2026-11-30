@@ -21,6 +21,7 @@ function todo(title: string, due_date: string | null, done = false): Todo {
     category_name: null,
     category_color: null,
     board_order: 0,
+    recurrence: null,
   };
 }
 

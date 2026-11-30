@@ -212,6 +212,23 @@ steht er als `TypeBadge`, nicht als Auswahlfeld.
 | `value` | `TodoType` | Gewählter Typ. |
 | `onValueChange` | `(t: TodoType) => void` | Neuer Typ. |
 
+### `RecurrenceSelect`
+
+Auswahlfeld für die Wiederholung im Detailfenster: „Einmalig" plus die fünf
+festen Werte aus `RECURRENCES`. Dieselbe Pille wie `TypeSelect` (`.type-select`),
+dazu `.recurrence-select` als eigener Griff.
+
+| Prop | Typ | Bedeutung |
+|---|---|---|
+| `value` | `Recurrence \| null` | Gewählte Wiederholung, `null` heißt einmalig. |
+| `onValueChange` | `(r: Recurrence \| null) => void` | Neue Wiederholung. |
+
+### `RecurrenceMark`
+
+Das Wiederholungs-Symbol (`RepeatIcon`) in Listenzeile und Brettkarte, gleich
+hinter der Fälligkeit. Kein Knopf, trägt aber Information: `role="img"`,
+`aria-label` und `title` lauten „Wiederholt sich wöchentlich" usw.
+
 ### `TypeFilterBar`
 
 Segmentleiste **Alle · Bug · Task · Story** zum Filtern nach Aufgabentyp, gebaut
@@ -413,7 +430,7 @@ bleibt sichtbar 16 px groß; seine Klickfläche wächst über `::before` auf 32 
 
 `CheckIcon`, `CloseIcon`, `PencilIcon`, `TrashIcon`, `TagIcon`, `PlusIcon`,
 `ChevronLeftIcon`, `LaneWaitingIcon`, `LaneTodoIcon`, `LaneProgressIcon`, `LaneDoneIcon`,
-`ListViewIcon`, `BoardViewIcon`, `NoteIcon`, `ChartIcon`, `ReviewIcon`. Alle nehmen `size` und
+`ListViewIcon`, `BoardViewIcon`, `NoteIcon`, `ChartIcon`, `ReviewIcon`, `RepeatIcon`. Alle nehmen `size` und
 die üblichen SVG-Props.
 Ein neues Icon entsteht hier und nirgends sonst: strichbasiert, `currentColor`,
 Raster 14/16/18 px, Strichstärke 1,6–2 px.

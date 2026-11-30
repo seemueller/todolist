@@ -32,6 +32,136 @@ export function toTodoType(value: string | null | undefined): TodoType {
   return value === "bug" || value === "story" ? value : "task";
 }
 
+/**
+ * Wie oft sich eine Aufgabe wiederholt. Fuenf feste Werte, kein freies
+ * Intervall; `null` am Todo heisst "einmalig". Was beim Erledigen passiert,
+ * steht bei `nextDueDate` und in storeTypes.ts.
+ */
+export type Recurrence = "daily" | "weekdays" | "weekly" | "monthly" | "yearly";
+
+/** Die Wiederholungen in der Reihenfolge, in der die Oberflaeche sie anbietet. */
+export const RECURRENCES: Recurrence[] = ["daily", "weekdays", "weekly", "monthly", "yearly"];
+
+/** Beschriftungen fuer die Auswahl im Detailfenster. */
+export const RECURRENCE_LABELS: Record<Recurrence, string> = {
+  daily: "Täglich",
+  weekdays: "Werktags",
+  weekly: "Wöchentlich",
+  monthly: "Monatlich",
+  yearly: "Jährlich",
+};
+
+/**
+ * Liest einen gespeicherten Wert als Wiederholung. Anders als `toTodoType`
+ * faellt Unbekanntes nicht auf eine Vorgabe, sondern auf `null` (einmalig):
+ * eine erfundene Wiederholung wuerde beim Erledigen Aufgaben erzeugen, die
+ * niemand bestellt hat. Trifft auch Eintraege aus der Zeit vor der Spalte.
+ */
+export function toRecurrence(value: unknown): Recurrence | null {
+  return typeof value === "string" && (RECURRENCES as string[]).includes(value)
+    ? (value as Recurrence)
+    : null;
+}
+
+interface CivilDate {
+  y: number;
+  m: number;
+  d: number;
+}
+
+/** Tage im Monat `m` (1-12); Date.UTC rechnet Schaltjahre mit. */
+function daysInMonth(y: number, m: number): number {
+  return new Date(Date.UTC(y, m, 0)).getUTCDate();
+}
+
+/** "2026-11-30" streng gelesen: falsches Format oder ein 30. Februar ist `null`. */
+function parseDateKey(key: string): CivilDate | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(key);
+  if (!match) return null;
+  const [y, m, d] = [Number(match[1]), Number(match[2]), Number(match[3])];
+  if (m < 1 || m > 12 || d < 1 || d > daysInMonth(y, m)) return null;
+  return { y, m, d };
+}
+
+function formatDateKey({ y, m, d }: CivilDate): string {
+  return `${String(y).padStart(4, "0")}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+}
+
+/** Ueber UTC, damit keine Sommerzeit-Umstellung einen Tag verschluckt. */
+function addCivilDays(date: CivilDate, days: number): CivilDate {
+  const t = new Date(Date.UTC(date.y, date.m - 1, date.d + days));
+  return { y: t.getUTCFullYear(), m: t.getUTCMonth() + 1, d: t.getUTCDate() };
+}
+
+/** 0 = Sonntag ... 6 = Samstag, wie `Date.getDay`. */
+function weekdayOf(date: CivilDate): number {
+  return new Date(Date.UTC(date.y, date.m - 1, date.d)).getUTCDay();
+}
+
+/** Monate weiter; ein fehlender Tag wird auf den letzten des Monats geklemmt.
+ *  `stickyEnd`: war `date` ein Monatsletzter, wird es das Ergebnis auch. */
+function addCivilMonths(date: CivilDate, months: number, stickyEnd: boolean): CivilDate {
+  const index = date.y * 12 + (date.m - 1) + months;
+  const y = Math.floor(index / 12);
+  const m = (index % 12) + 1;
+  const last = daysInMonth(y, m);
+  const wasLast = date.d === daysInMonth(date.y, date.m);
+  return { y, m, d: stickyEnd && wasLast ? last : Math.min(date.d, last) };
+}
+
+function stepRecurrence(date: CivilDate, recurrence: Recurrence): CivilDate {
+  switch (recurrence) {
+    case "daily":
+      return addCivilDays(date, 1);
+    case "weekdays": {
+      let next = addCivilDays(date, 1);
+      while (weekdayOf(next) === 0 || weekdayOf(next) === 6) next = addCivilDays(next, 1);
+      return next;
+    }
+    case "weekly":
+      return addCivilDays(date, 7);
+    case "monthly":
+      return addCivilMonths(date, 1, true);
+    case "yearly":
+      return addCivilMonths(date, 12, false);
+  }
+}
+
+/** Obergrenze fuer das Weiterschalten -- ein taeglicher Termin aus dem Jahr
+ *  1900 laeuft sonst lange, ein kaputter Wert nie ins Ziel. */
+const MAX_RECURRENCE_STEPS = 100_000;
+
+/**
+ * Die Faelligkeit der Folgeaufgabe, wenn eine wiederkehrende Aufgabe erledigt
+ * wird. Die eine Regel dafuer; `recurrence::next_due_date` in Rust (MCP und der
+ * Tauri-Command `complete_todo`) prueft sich gegen dieselbe Tabelle
+ * `src-tauri/src/recurrence_cases.json`.
+ *
+ * Vom bisherigen Termin aus wird mindestens einmal um ein Intervall
+ * weitergeschaltet und dann so lange, bis der Termin nicht mehr vor `today`
+ * liegt -- verpasste Termine werden nicht nachgeholt. Ohne bisherigen Termin
+ * zaehlt `today`. `monthly` behaelt einen Monatsletzten als Monatsletzten,
+ * sonst wird nur geklemmt (31. -> 30. April); `yearly` klemmt nur. `null`,
+ * wenn ein Datum kaputt oder die Wiederholung unbekannt ist.
+ */
+export function nextDueDate(
+  due: string | null,
+  recurrence: string,
+  today: string
+): string | null {
+  const rule = toRecurrence(recurrence);
+  const now = parseDateKey(today);
+  const start = due === null ? now : parseDateKey(due);
+  if (rule === null || now === null || start === null) return null;
+  const todayKey = formatDateKey(now);
+  let next = stepRecurrence(start, rule);
+  for (let i = 0; formatDateKey(next) < todayKey; i++) {
+    if (i >= MAX_RECURRENCE_STEPS) return null;
+    next = stepRecurrence(next, rule);
+  }
+  return formatDateKey(next);
+}
+
 export interface Todo {
   id: number;
   title: string;
@@ -56,6 +186,9 @@ export interface Todo {
    *  0 heisst "noch nie gezogen" -- alle unberuehrten Karten teilen sich den
    *  Wert und sortieren sich untereinander nach der Faelligkeitsregel. */
   board_order: number;
+  /** Wie oft sich die Aufgabe wiederholt; `null` heisst einmalig. Setzt eine
+   *  Faelligkeit voraus (Oberflaeche und MCP-Grenze sorgen dafuer). */
+  recurrence: Recurrence | null;
 }
 
 export interface TodoRow {
@@ -82,6 +215,9 @@ export interface TodoRow {
   /** Optional, weil der localStorage-Speicher Eintraege aus der Zeit vor
    *  dieser Spalte liefert; `fromRow` setzt dann `null`. */
   completed_at?: string | null;
+  /** Optional, weil der localStorage-Speicher Eintraege aus der Zeit vor
+   *  dieser Spalte liefert; `toRecurrence` setzt dann `null`. */
+  recurrence?: string | null;
 }
 
 /**
@@ -151,6 +287,7 @@ export function fromRow(row: TodoRow): Todo {
     category_name: row.category_name,
     category_color: row.category_color,
     board_order: row.board_order ?? 0,
+    recurrence: toRecurrence(row.recurrence),
   };
 }
 
