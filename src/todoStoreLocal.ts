@@ -17,8 +17,11 @@ import {
   canonicalCategoryName,
   parseTags,
   normalizeTags,
+  nextDueDate,
+  toRecurrence,
 } from "./types";
-import { TodoStore, TodoFieldsPatch } from "./storeTypes";
+import { toDateKey } from "./timeSlots";
+import { TodoStore, TodoFieldsPatch, StatusResult } from "./storeTypes";
 
 // ── localStorage persistence ─────────────────────────────────────────────
 
@@ -84,12 +87,17 @@ function loadTodos(): StoredTodoRecord[] {
 
 // Holt Eintraege aus aelteren Staenden auf den heutigen Stand: `status` kam
 // mit dem Brett dazu, `description` mit dem Detail-Fenster, `type` mit dem
-// Aufgabentyp, `tags` mit den Tags. Alles davon fehlt in Daten, die davor
-// geschrieben wurden.
+// Aufgabentyp, `tags` mit den Tags, `recurrence` mit den wiederkehrenden
+// Aufgaben. Alles davon fehlt in Daten, die davor geschrieben wurden.
 /** Ein Eintrag so, wie ihn ein aelterer Stand geschrieben haben kann: `status`,
- *  `description`, `type` und `tags` koennen fehlen, `priority` kann noch dastehen. */
-type StoredTodo = Omit<StoredTodoRecord, "status" | "description" | "board_order" | "type" | "tags"> &
+ *  `description`, `type`, `tags` und `recurrence` koennen fehlen, `priority`
+ *  kann noch dastehen. */
+type StoredTodo = Omit<
+  StoredTodoRecord,
+  "status" | "description" | "board_order" | "type" | "tags" | "recurrence"
+> &
   Partial<Pick<StoredTodoRecord, "status" | "description" | "board_order" | "type" | "tags">> & {
+    recurrence?: string | null;
     priority?: unknown;
   };
 
@@ -104,9 +112,11 @@ function migrateTodos(todos: StoredTodo[]): StoredTodoRecord[] {
     // types.ts, damit beide Speicher dieselbe Regel benutzen.
     const type = toTodoType(todo.type);
     const tags = parseTags(todo.tags);
-    if (todo.status) return { ...todo, description, board_order, type, tags, status: todo.status };
+    const recurrence = toRecurrence(todo.recurrence);
+    const filled = { ...todo, description, board_order, type, tags, recurrence };
+    if (todo.status) return { ...filled, status: todo.status };
     const status: TodoStatus = todo.done ? "done" : "todo";
-    return { ...todo, description, board_order, type, tags, status, done: status === "done" };
+    return { ...filled, status, done: status === "done" };
   });
 }
 
@@ -173,6 +183,7 @@ function addTodo(
     category_name: categoryId ? findCategory(categoryId)?.name ?? null : null,
     category_color: categoryId ? findCategory(categoryId)?.color ?? null : null,
     board_order: 0,
+    recurrence: null,
   };
   todos.unshift(todo);
   saveTodos(todos);
@@ -220,19 +231,72 @@ async function updateTodoFields(id: number, patch: TodoFieldsPatch): Promise<Tod
     next.category_color = cat?.color ?? null;
   }
   if (patch.tags !== undefined) next.tags = normalizeTags(patch.tags);
+  if (patch.recurrence !== undefined) next.recurrence = patch.recurrence;
 
   todos[idx] = next;
   saveTodos(todos);
   return Promise.resolve(toTodo(next));
 }
 
-async function updateTodoStatus(id: number, status: TodoStatus): Promise<Todo> {
+/**
+ * Die eine Stelle, an der dieser Store einen Status schreibt -- und damit auch
+ * die, an der eine Aufgabe erledigt wird. Alle drei Statuswege laufen hier
+ * durch, damit die Folgeaufgabe einer wiederkehrenden Aufgabe nicht von der
+ * Bedienung abhaengt (Regel in storeTypes.ts bei `updateTodoStatus`).
+ *
+ * Was beim Erledigen sonst noch mitgeschrieben werden soll, gehoert in den
+ * `completing`-Zweig -- das Gegenstueck im SQL-Pfad ist `complete_todo_tx` in
+ * src-tauri/src/lib.rs.
+ */
+function writeStatus(
+  todos: StoredTodoRecord[],
+  idx: number,
+  status: TodoStatus,
+  extra: Partial<StoredTodoRecord> = {}
+): StatusResult {
+  const before = todos[idx];
+  const completing = status === "done" && before.status !== "done";
+  const written: StoredTodoRecord = { ...before, ...extra, status, done: status === "done" };
+  todos[idx] = written;
+  let followUp: Todo | undefined;
+  if (completing && before.recurrence !== null) {
+    followUp = buildFollowUp(before);
+    written.recurrence = null;
+    // Nach dem unshift zeigt `idx` auf den Vorgaenger -- darum `written`.
+    todos.unshift(followUp);
+  }
+  saveTodos(todos);
+  const result = toTodo(written);
+  return followUp ? { ...result, followUp } : result;
+}
+
+/** Die naechste Aufgabe einer Serie, faellig nach `nextDueDate` ab dem lokalen Heute. */
+function buildFollowUp(done: StoredTodoRecord): Todo {
+  const recurrence = done.recurrence;
+  return {
+    id: generateId(),
+    title: done.title,
+    description: done.description,
+    done: false,
+    status: "todo",
+    type: done.type,
+    tags: [...done.tags],
+    created_at: now(),
+    due_date:
+      recurrence === null ? done.due_date : nextDueDate(done.due_date, recurrence, toDateKey(new Date())),
+    category_id: done.category_id,
+    category_name: done.category_name,
+    category_color: done.category_color,
+    board_order: 0,
+    recurrence,
+  };
+}
+
+async function updateTodoStatus(id: number, status: TodoStatus): Promise<StatusResult> {
   const todos = loadTodos();
   const idx = todos.findIndex((t) => t.id === id && !isInTrash(t));
   if (idx === -1) throw new Error(`Todo ${id} not found`);
-  todos[idx] = { ...todos[idx], status, done: status === "done" };
-  saveTodos(todos);
-  return Promise.resolve(toTodo(todos[idx]));
+  return Promise.resolve(writeStatus(todos, idx, status));
 }
 
 async function updateTodoBoardOrder(id: number, order: number): Promise<Todo> {
@@ -248,23 +312,18 @@ async function updateTodoStatusAndOrder(
   id: number,
   status: TodoStatus,
   order: number
-): Promise<Todo> {
+): Promise<StatusResult> {
   const todos = loadTodos();
   const idx = todos.findIndex((t) => t.id === id && !isInTrash(t));
   if (idx === -1) throw new Error(`Todo ${id} not found`);
-  todos[idx] = { ...todos[idx], status, done: status === "done", board_order: order };
-  saveTodos(todos);
-  return Promise.resolve(toTodo(todos[idx]));
+  return Promise.resolve(writeStatus(todos, idx, status, { board_order: order }));
 }
 
-async function toggleTodoDone(id: number, done: boolean): Promise<Todo> {
+async function toggleTodoDone(id: number, done: boolean): Promise<StatusResult> {
   const todos = loadTodos();
   const idx = todos.findIndex((t) => t.id === id && !isInTrash(t));
   if (idx === -1) throw new Error(`Todo ${id} not found`);
-  const status: TodoStatus = done ? "done" : "todo";
-  todos[idx] = { ...todos[idx], done, status };
-  saveTodos(todos);
-  return Promise.resolve(toTodo(todos[idx]));
+  return Promise.resolve(writeStatus(todos, idx, done ? "done" : "todo"));
 }
 
 function deleteTodo(id: number): Promise<number> {

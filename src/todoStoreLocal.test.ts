@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { localTodoStore } from "./todoStoreLocal";
 import { localTimeStore } from "./timeStoreLocal";
 
@@ -692,5 +692,115 @@ describe("localTodoStore tags", () => {
     );
     const [todo] = await localTodoStore.listTodos();
     expect(todo.tags).toEqual([]);
+  });
+});
+
+describe("wiederkehrende Aufgaben im localStorage-Store", () => {
+  beforeEach(() => {
+    localStorage.clear();
+    // Nur Date faken: die Faelligkeit der Folgeaufgabe haengt am lokalen Heute.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 10, 30, 9, 0));
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  async function recurring(recurrence: "weekly" | "monthly" = "weekly") {
+    const cat = await localTodoStore.addCategory("Büro", "#7cc3f7");
+    const todo = await localTodoStore.addTodo("Timesheet", "2026-11-30", cat.id, "Stunden", "story");
+    return localTodoStore.updateTodoFields(todo.id, { tags: ["zeit"], recurrence });
+  }
+
+  it("liest einen alten Eintrag ohne recurrence als einmalig", async () => {
+    localStorage.setItem(
+      "todolist_todos",
+      JSON.stringify([
+        {
+          id: 1, title: "Alt", done: false, created_at: "2026-01-01T00:00:00.000Z",
+          due_date: null, category_id: null, category_name: null, category_color: null,
+        },
+      ])
+    );
+    const [todo] = await localTodoStore.listTodos();
+    expect(todo.recurrence).toBeNull();
+  });
+
+  it("setzt und leert die Wiederholung ueber updateTodoFields", async () => {
+    const todo = await recurring();
+    expect(todo.recurrence).toBe("weekly");
+    const cleared = await localTodoStore.updateTodoFields(todo.id, { recurrence: null });
+    expect(cleared.recurrence).toBeNull();
+  });
+
+  it("legt beim Abhaken die Folgeaufgabe an und meldet sie", async () => {
+    const todo = await recurring();
+    // Die Uhr steht -- ohne Vorruecken entschiede bei gleichem created_at die
+    // zufaellige Id ueber die Reihenfolge.
+    vi.setSystemTime(new Date(2026, 10, 30, 10, 0));
+    const result = await localTodoStore.toggleTodoDone(todo.id, true);
+
+    expect(result.status).toBe("done");
+    expect(result.recurrence).toBeNull();
+    const followUp = result.followUp;
+    expect(followUp).toMatchObject({
+      title: "Timesheet",
+      description: "Stunden",
+      type: "story",
+      tags: ["zeit"],
+      status: "todo",
+      done: false,
+      due_date: "2026-12-07",
+      category_id: todo.category_id,
+      category_name: "Büro",
+      recurrence: "weekly",
+      board_order: 0,
+    });
+    expect(followUp?.id).not.toBe(todo.id);
+
+    const all = await localTodoStore.listTodos();
+    expect(all.map((t) => t.id)).toEqual([followUp?.id, todo.id]);
+    // Was der Store zurueckgibt, ist auch das, was er beim Laden liefert.
+    expect(all[0]).toEqual(followUp);
+  });
+
+  it("erzeugt die Folgeaufgabe auch ueber das Brett und updateTodoStatus", async () => {
+    const a = await recurring("monthly");
+    const viaBoard = await localTodoStore.updateTodoStatusAndOrder(a.id, "done", 3);
+    expect(viaBoard.board_order).toBe(3);
+    expect(viaBoard.followUp?.due_date).toBe("2026-12-31");
+    expect(viaBoard.followUp?.board_order).toBe(0);
+
+    const b = await localTodoStore.addTodo("B", "2026-11-01", null);
+    await localTodoStore.updateTodoFields(b.id, { recurrence: "weekly" });
+    const viaStatus = await localTodoStore.updateTodoStatus(b.id, "done");
+    // Verpasste Termine werden nicht nachgeholt: der naechste ab heute.
+    expect(viaStatus.followUp?.due_date).toBe("2026-12-06");
+  });
+
+  it("erzeugt beim Wieder-Oeffnen und erneuten Erledigen keine zweite Folgeaufgabe", async () => {
+    const todo = await recurring();
+    await localTodoStore.toggleTodoDone(todo.id, true);
+    await localTodoStore.toggleTodoDone(todo.id, false);
+    const again = await localTodoStore.toggleTodoDone(todo.id, true);
+
+    expect(again.followUp).toBeUndefined();
+    expect(await localTodoStore.listTodos()).toHaveLength(2);
+  });
+
+  it("erzeugt nichts, wenn eine schon erledigte Aufgabe erneut erledigt wird", async () => {
+    const todo = await localTodoStore.addTodo("Fertig", "2026-11-30", null);
+    await localTodoStore.updateTodoStatus(todo.id, "done");
+    await localTodoStore.updateTodoFields(todo.id, { recurrence: "daily" });
+    const again = await localTodoStore.updateTodoStatus(todo.id, "done");
+    expect(again.followUp).toBeUndefined();
+    expect(again.recurrence).toBe("daily");
+  });
+
+  it("laesst das Ergebnis ohne followUp-Schluessel, wenn nichts entsteht", async () => {
+    const todo = await localTodoStore.addTodo("Einmalig", null, null);
+    const result = await localTodoStore.toggleTodoDone(todo.id, true);
+    expect("followUp" in result).toBe(false);
   });
 });
