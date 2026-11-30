@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildReminder, isReminderDue, selectDueTodos } from "./dueReminder";
+import { buildReminder, isReminderDue, reminderTodos, selectDueTodos } from "./dueReminder";
 import type { Todo } from "./types";
 
 const TODAY = "2026-11-30";
@@ -100,5 +100,44 @@ describe("isReminderDue", () => {
   it("meldet pro Kalendertag hoechstens einmal", () => {
     expect(isReminderDue(at(7), TODAY, true)).toBe(false);
     expect(isReminderDue(at(15), TODAY, false)).toBe(false);
+  });
+});
+
+describe("reminderTodos", () => {
+  it("nimmt Ueberfaelliges zuerst und genau die Felder des Protokolls", () => {
+    const steuer = {
+      ...todo("Steuer", "2026-11-28"),
+      status: "waiting" as const,
+      category_id: 3,
+      category_name: "Privat",
+      category_color: "#123456",
+      recurrence: "monthly" as const,
+      description: "cwd: ~/git/finanzen\nErklaerung",
+      tags: ["amt"],
+    };
+    const rechnung = todo("Rechnung", TODAY);
+
+    const result = reminderTodos(selectDueTodos([rechnung, steuer], TODAY));
+
+    expect(result).toEqual([
+      {
+        id: steuer.id,
+        title: "Steuer",
+        category: "Privat",
+        status: "waiting",
+        recurrence: "monthly",
+        due_date: "2026-11-28",
+        description: "cwd: ~/git/finanzen\nErklaerung",
+      },
+      {
+        id: rechnung.id,
+        title: "Rechnung",
+        category: null,
+        status: "todo",
+        recurrence: null,
+        due_date: TODAY,
+        description: "",
+      },
+    ]);
   });
 });

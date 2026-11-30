@@ -82,3 +82,33 @@ export function isReminderDue(now: Date, lastDay: string | null, atStart: boolea
   if (lastDay === todayStr(now)) return false;
   return atStart || now.getHours() >= REMINDER_HOUR;
 }
+
+/**
+ * Eine faellige Aufgabe, wie sie im Erinnerungs-Protokoll `reminders.jsonl`
+ * steht -- ein oeffentliches Format fuer Leser ausserhalb der App (siehe
+ * `src-tauri/src/reminders.rs`). Felder nur hinzufuegen, nie umbenennen.
+ */
+export interface ReminderTodo {
+  id: number;
+  title: string;
+  /** Name der Kategorie, `null` ohne Kategorie. */
+  category: string | null;
+  status: string;
+  recurrence: string | null;
+  due_date: string | null;
+  /** Leer, wenn es keine gibt. */
+  description: string;
+}
+
+/** Die Aufgaben fuer das Protokoll, Ueberfaelliges zuerst wie in der Meldung. */
+export function reminderTodos(selection: DueSelection): ReminderTodo[] {
+  return [...selection.overdue, ...selection.dueToday].map((todo) => ({
+    id: todo.id,
+    title: todo.title,
+    category: todo.category_name,
+    status: todo.status,
+    recurrence: todo.recurrence,
+    due_date: todo.due_date,
+    description: todo.description,
+  }));
+}

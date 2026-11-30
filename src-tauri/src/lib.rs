@@ -2,6 +2,7 @@ mod backup;
 mod config_migration;
 mod mcp;
 mod recurrence;
+mod reminders;
 mod restore;
 mod tags;
 
@@ -646,12 +647,14 @@ pub fn run() {
             backup::run_daily_backup,
             backup::save_export_file,
             restore::import_backup,
+            reminders::record_reminder,
             complete_todo
         ])
         .setup(|app| {
             let cancel = tokio_util::sync::CancellationToken::new();
             app.manage(McpCancel(cancel.clone()));
             app.manage(McpState::default());
+            app.manage(reminders::ReminderLog::default());
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(start_mcp(handle, cancel));
             Ok(())
