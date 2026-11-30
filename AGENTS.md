@@ -73,12 +73,18 @@ Beschriftung umbenennt, zieht den Test mit.
 - `src/migrations.test.ts` — guards the migration list in `src-tauri/src/lib.rs`
 - `src/migrateLocalStorage.test.ts` — the one-shot localStorage → SQLite migration
 - `src/listPrefs.test.ts` — the list view's preferences in `localStorage`
+- `src/backupFormat.test.ts` — Export-/Importformat: Rundreise, unbekannte Felder, Vorgabewerte, jede Ablehnung mit Meldung
+- `src/backupStoreLocal.test.ts` / `src/backupStoreSql.test.ts` — Export und Import je Backend (localStorage inkl. Zurückschreiben bei Fehler; SQL mit gemocktem `sqlClient`/`invoke`)
+- `src/backupDb.test.ts` — Dispatcher, Tagessicherung, Speichern-Dialog bzw. Download
+- `src/DataSettings.test.tsx` — die Knöpfe „Daten exportieren“/„Daten importieren“ samt Bestätigung (`backupDb` gemockt)
 - `e2e/todolist.spec.ts` — Playwright end-to-end tests against the dev server
 - `e2e/timetracking.spec.ts` — Playwright end-to-end tests for the time tracking view
 
 Die Rust-Seite hat eigene Tests in `src-tauri/src/lib.rs` (`cd src-tauri && cargo test`).
 Sie decken `replace_time_day_tx` und `set_todo_tags_tx` ab, jeweils inklusive des
 Falls, dass ein Fehler mitten im Schreibvorgang den Stand unverändert lässt.
+`src-tauri/src/backup.rs` prüft Namensschema, Rotation und „heute schon vorhanden“,
+`src-tauri/src/restore.rs` den Import inklusive Fehler mitten im Schreiben.
 `src-tauri/src/tags.rs` prüft die Tag-Regel gegen dieselbe Tabelle wie
 `types.test.ts`.
 
@@ -140,6 +146,26 @@ prüfen sich gegen `src-tauri/src/tag_cases.json`; wer die Regel ändert, änder
 beide Seiten und die Tabelle. `updateTodoFields` mit `tags` ist im SQL-Store
 bewusst zwei Schritte (UPDATE über das Plugin, dann der Command) — die
 Begründung steht in `storeTypes.ts`.
+
+## Sicherung, Export und Import
+
+- **Tagessicherung** (nur Desktop): `main.tsx` ruft nach der Migration, ohne zu
+  warten, `run_daily_backup(today)` (`src-tauri/src/backup.rs`). `VACUUM INTO`
+  nach `<app_data_dir>/backups/todolist-YYYY-MM-DD.db`, einmal pro Kalendertag,
+  14 bleiben. Das Datum kommt aus dem Frontend, weil Rust die Ortszeit nicht kennt.
+- **Export/Import** als JSON (`src/backupFormat.ts`, Format `todolist-backup`,
+  `format_version` 1), über `BackupStore` in `storeTypes.ts` mit beiden Backends.
+  Der Desktop-Import ist der Command `import_backup` (`src-tauri/src/restore.rs`):
+  erst Sicherung `todolist-<stamp>-vor-import.db`, dann eine Transaktion.
+  `app_settings` (MCP-Token) wird weder exportiert noch überschrieben.
+- **Wer eine Spalte hinzufügt, zieht Export und Import mit:** Typ und
+  `parseBackup` in `backupFormat.ts` (beim Lesen *optional* mit dem Vorgabewert
+  der Spalte, sonst wird jede ältere Datei unlesbar), beide `backupStore*.ts`,
+  Struct und INSERT in `restore.rs` (`#[serde(default)]`/`Option`). Unbekannte
+  Felder werden auf beiden Seiten ignoriert; `format_version` steigt nur bei
+  einem Bruch.
+- `tauri-plugin-dialog` (Speichern-Dialog) steht auf `~2.7.3`, Crate wie npm-Paket,
+  und `tauri-plugin-fs` im Lockfile auf 2.5.2: neuere ziehen `tauri` 2.12 nach.
 
 ## MCP-Server
 

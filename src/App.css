@@ -3001,6 +3001,102 @@ input[type='date'].date-empty::-webkit-datetime-edit {
   text-wrap: pretty;
 }
 
+/* Einstellungen ─────────────────────────────────────────────────────────────
+   Das Popup hinter dem Fusszeilen-Knopf traegt zwei Abschnitte, MCP-Server und
+   Daten. Der Koerper scrollt, weil das Panel auf 80vh begrenzt ist. */
+.settings-body {
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+}
+
+.settings-section {
+  display: flex;
+  flex-direction: column;
+}
+
+.settings-section + .settings-section {
+  border-top: var(--border-thin);
+}
+
+.settings-heading {
+  margin: 0;
+  padding: 14px 16px 0;
+  font-family: 'Archivo Black', sans-serif;
+  font-size: 13px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+/* Daten: Export und Import. Die Bestaetigung folgt .trash-confirm. */
+.data-settings {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 16px;
+}
+
+.data-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.data-btn,
+.data-confirm button {
+  min-height: 30px;
+  border: var(--border-thin);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--ink);
+  padding: 6px 13px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background var(--transition-fast);
+}
+
+.data-btn:hover:not(:disabled),
+.data-confirm button:hover:not(:disabled) {
+  background: var(--highlight);
+}
+
+.data-btn:disabled,
+.data-confirm button:disabled {
+  cursor: default;
+  color: var(--ink-faint);
+}
+
+/* Die Dateiauswahl ist unsichtbar; der Knopf "Daten importieren" oeffnet sie. */
+.data-file {
+  display: none;
+}
+
+.data-confirm {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 11px 13px;
+  border: var(--border);
+  border-radius: var(--radius-md);
+  background: var(--canvas-sunken);
+}
+
+.data-confirm p {
+  flex-basis: 100%;
+  margin: 0;
+  font-size: 13px;
+  text-wrap: pretty;
+}
+
+/* Zerstoerend: Akzentflaeche, Tinte darauf -- wie das Bug-Badge. Kein
+   Hover-Wechsel auf --accent-ink, das gehoert nur a:hover. */
+.data-confirm button.danger,
+.data-confirm button.danger:hover:not(:disabled) {
+  background: var(--accent);
+  color: var(--ink);
+}
+
 /* Rueckgaengig-Leiste */
 .undo-bar {
   display: flex;
