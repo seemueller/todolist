@@ -2,6 +2,30 @@
 
 Alle bemerkenswerten Änderungen an diesem Projekt werden in dieser Datei dokumentiert.
 
+## [Unreleased]
+
+### Hinzugefügt
+- **Wiederkehrende Aufgaben:** Im Detailfenster lässt sich eine Wiederholung wählen – täglich, werktags (Mo–Fr), wöchentlich, monatlich oder jährlich. Wird eine solche Aufgabe erledigt (abhaken oder im Brett nach „Erledigt“ ziehen), entsteht sofort die nächste mit Titel, Beschreibung, Typ, Kategorie und Tags, fällig zum nächsten Termin ab heute. Verpasste Termine werden nicht nachgeholt; eine Monatsaufgabe am Monatsletzten bleibt am Monatsende. Ein kleines Symbol in Liste und Brett zeigt, welche Aufgaben sich wiederholen.
+- **Erledigt-Zeitpunkt:** Aufgaben merken sich, wann sie erledigt wurden; das Detailfenster zeigt „Erledigt am …“. Wird eine Aufgabe wieder geöffnet, verschwindet der Zeitpunkt.
+- **Rückblick:** Ein Knopf neben der Auswertung der Zeiterfassung zeigt für die angezeigte Woche pro Tag, welche Aufgaben erledigt wurden und wie viel Arbeitszeit gebucht ist.
+- **Zeitbuchung mit Aufgabe:** In der Blockliste der Zeiterfassung lässt sich jedem Block eine Aufgabe zuordnen, offene Aufgaben der Block-Kategorie stehen oben. Ohne Notiz zeigt der Block den Aufgabentitel. Das Detailfenster einer Aufgabe zeigt die darauf gebuchte Zeit („Gebucht: 2 h 15 min“), der CSV-Export hat eine neue letzte Spalte „Aufgabe“.
+- **Erinnerung an fällige Aufgaben:** Die Desktop-App meldet beim Start und danach einmal täglich ab 9 Uhr per Systembenachrichtigung, wie viele offene Aufgaben heute fällig oder überfällig sind, mit bis zu drei Titeln. Höchstens einmal pro Tag; abschaltbar in den Einstellungen.
+- **Checklisten:** `- [ ]`-Punkte in der Beschreibung lassen sich im Detailfenster direkt abhaken, die Änderung wird sofort gespeichert. Listenzeile und Brett-Karte zeigen den Fortschritt, etwa „2/5“.
+- **Automatische Sicherung:** Die Desktop-App legt beim Start einmal pro Tag eine Kopie der Datenbank im Ordner `backups` an und behält die letzten 14.
+- **Daten exportieren und importieren:** In den Einstellungen lassen sich alle Aufgaben (auch der Papierkorb), Kategorien, Zeitbuchungen und Zeit-Einstellungen als JSON-Datei speichern – für den Umzug auf einen neuen Rechner oder als eigene Sicherung. Der MCP-Token ist nicht enthalten. Ein Import ersetzt nach deutlicher Rückfrage alle vorhandenen Daten; die Datei wird vorher vollständig geprüft, und in der Desktop-App wird zuvor automatisch eine Sicherung angelegt.
+- **Suche** findet Aufgaben jetzt auch über Beschreibung und Tags. Das Brett hat ein eigenes Suchfeld; Liste und Brett teilen sich den Suchtext.
+- **Tastenkürzel:** `N` legt eine neue Aufgabe an, `/` oder `Strg+F` springt in die Suche, `1`/`2`/`3` wechseln zwischen Liste, Brett und Zeit, `Esc` verlässt das Suchfeld. `?` oder der Knopf „Tastenkürzel“ im Footer zeigt die Übersicht.
+- MCP: `list_todos` liefert `completed_at` und `recurrence` und filtert optional mit `completed_since`/`completed_until`. `add_todo`/`update_todo` setzen die Wiederholung (`recurrence`, Leeren über `clear_recurrence`); beim Erledigen meldet `update_todo` die Folgeaufgabe unter `follow_up`. `book_time` nimmt optional eine `todo_id`, `get_week_time` liefert je Buchung `todo_id` und `todo_title`.
+
+### Geändert
+- Das Popup hinter dem Footer-Knopf heißt jetzt „Einstellungen“ und enthält die Abschnitte Erinnerung, MCP-Server und Daten.
+- Zwei angrenzende Zeitblöcke derselben Kategorie mit verschiedenen Aufgaben bleiben getrennt. Wer einen Block verlängert, verlängert auch seine Aufgabe. Wird eine Aufgabe gelöscht, bleibt die gebuchte Zeit erhalten.
+- Die Beschreibungsvorschau auf der Brett-Karte blendet Markdown-Zeichen aus.
+- README beschreibt den aktuellen Funktionsumfang.
+
+### Hinweis
+- Aufgaben, die vor diesem Update erledigt wurden, haben keinen Erledigt-Zeitpunkt und erscheinen nicht im Rückblick.
+
 ## [0.22.2] - 2026-11-30
 
 ### Geändert

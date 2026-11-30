@@ -1,7 +1,7 @@
-// Detail-Fenster einer Aufgabe: Titel, Beschreibung, Typ, Faelligkeit,
-// Kategorie und Tags. Die Beschreibung hat zwei Zustaende: gelesen
-// wird sie als gesetztes Markdown (`src/ui/Markdown.tsx`), geschrieben im
-// Textfeld daneben -- der Knopf ueber dem Feld schaltet um. Eigene Datei, weil
+// Detail-Fenster einer Aufgabe: Titel, Beschreibung, Typ, Faelligkeit, Wiederholung,
+// Kategorie und Tags, dazu die auf die Aufgabe gebuchte Zeit (nur lesend).
+// Die Beschreibung hat zwei Zustaende: gelesen wird sie als gesetztes Markdown
+// (`src/ui/Markdown.tsx`), geschrieben im Textfeld daneben -- der Knopf ueber dem Feld schaltet um. Eigene Datei, weil
 // App.tsx schon zu gross ist, um noch ein Formular mit eigenem Entwurfszustand
 // aufzunehmen.
 //
@@ -10,18 +10,23 @@
 // der Zeile. Gesichert wird ueber `onSave` mit genau den Feldern, die sich
 // geaendert haben; ein unveraendertes Fenster schliesst ohne Schreibvorgang.
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { KeyboardEvent } from "react";
-import { Category, Todo, draftTags, normalizeTags, type TodoType } from "./types";
+import { Category, Todo, draftTags, formatCompletedAt, normalizeTags, type Recurrence, type TodoType } from "./types";
+import { toDateKey } from "./timeSlots";
 import type { TodoFieldsPatch } from "./storeTypes";
+import { toggleChecklistItem } from "./markdown";
 import { loadTodoModalSize, saveTodoModalSize } from "./listPrefs";
 import { TagInput } from "./TagInput";
+import { countTodoSlots } from "./timeDb";
+import { formatBookedTime } from "./timeSlots";
 import {
   CategorySelect,
   IconButton,
   Markdown,
   Modal,
   PencilIcon,
+  RecurrenceSelect,
   TypeSelect,
   EyeIcon,
 } from "./ui";
@@ -52,11 +57,15 @@ export function TodoDetailModal({
   // wuerde aber jedes Feld, das der Nutzer nie angefasst hat, als "geaendert"
   // ansehen, sobald es sich von aussen bewegt -- und die fremde Aenderung mit
   // dem alten Entwurfswert stillschweigend ueberschreiben.
-  const [original] = useState(todo);
+  // Einzige Ausnahme vom Einfrieren: ein Haken der Checkliste wird sofort
+  // gespeichert (`handleToggleTask`), und der Ausgangsstand zieht diese eine
+  // gespeicherte Beschreibung nach.
+  const [original, setOriginal] = useState(todo);
   const [title, setTitle] = useState(todo.title);
   const [description, setDescription] = useState(todo.description);
   const [type, setType] = useState<TodoType>(todo.type);
   const [dueDate, setDueDate] = useState(todo.due_date ?? "");
+  const [recurrence, setRecurrence] = useState<Recurrence | null>(todo.recurrence);
   const [categoryId, setCategoryId] = useState<number | null>(todo.category_id);
   const [tags, setTags] = useState<string[]>(todo.tags);
   // Der getippte, noch nicht uebernommene Tag. Er liegt hier und nicht im
@@ -75,6 +84,22 @@ export function TodoDetailModal({
   // Domaenendatum -- dieselbe Begruendung wie beim Statusfilter der Liste.
   const [size] = useState(loadTodoModalSize);
   const [openedEmpty] = useState(todo.description.trim() === "");
+  // Gebuchte Viertelstunden dieser Aufgabe, null solange noch geladen wird.
+  // Einmal beim Oeffnen gelesen -- gebucht wird in der Zeit-Ansicht, nicht
+  // waehrend das Fenster offen ist.
+  const [bookedSlots, setBookedSlots] = useState<number | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    countTodoSlots(todo.id)
+      .then((count) => {
+        if (active) setBookedSlots(count);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [todo.id]);
   const [editingDescription, setEditingDescription] = useState(openedEmpty);
 
   /**
@@ -89,6 +114,22 @@ export function TodoDetailModal({
     el.setSelectionRange(el.value.length, el.value.length);
   }
 
+  /**
+   * Eine Wiederholung braucht eine Faelligkeit, sonst gaebe es keinen Termin,
+   * von dem aus die naechste zu rechnen waere. Statt das Feld zu sperren,
+   * setzt die Wahl einer Wiederholung ohne Datum die Faelligkeit auf heute --
+   * und das Leeren der Faelligkeit macht die Aufgabe wieder einmalig.
+   */
+  function changeRecurrence(next: Recurrence | null) {
+    setRecurrence(next);
+    if (next !== null && !dueDate) setDueDate(toDateKey(new Date()));
+  }
+
+  function changeDueDate(next: string) {
+    setDueDate(next);
+    if (!next) setRecurrence(null);
+  }
+
   /** Nur die Felder, die sich gegenueber dem Ausgangsstand beim Oeffnen unterscheiden. */
   function buildPatch(trimmedTitle: string): TodoFieldsPatch {
     const patch: TodoFieldsPatch = {};
@@ -101,6 +142,7 @@ export function TodoDetailModal({
     if (type !== original.type) patch.type = type;
     const nextDueDate = dueDate || null;
     if (nextDueDate !== original.due_date) patch.dueDate = nextDueDate;
+    if (recurrence !== original.recurrence) patch.recurrence = recurrence;
     if (categoryId !== original.category_id) patch.categoryId = categoryId;
     // Ein offener Entwurf zaehlt mit; ein unbrauchbarer (zu lang) faellt weg.
     // Beide Seiten sind normalisiert und sortiert, ein Vergleich Stelle fuer
@@ -139,6 +181,33 @@ export function TodoDetailModal({
     }
   }
 
+  /**
+   * Ein Klick auf einen Haken der Checkliste im Lesemodus. Gespeichert wird
+   * sofort und nur die Beschreibung, das Fenster bleibt offen und im
+   * Lesemodus -- abhaken soll so leicht sein wie in der Liste das Erledigen.
+   *
+   * Hat der Nutzer die Beschreibung schon bearbeitet und nicht gesichert,
+   * aendert der Klick nur den Entwurf: sofort zu speichern naehme den
+   * ungesicherten Text ungefragt mit. Er geht dann mit "Sichern" hinaus.
+   */
+  async function handleToggleTask(index: number) {
+    const previous = description;
+    const next = toggleChecklistItem(previous, index);
+    if (next === previous) return;
+    setDescription(next);
+    if (previous !== original.description) return;
+
+    setOriginal((o) => ({ ...o, description: next }));
+    try {
+      await onSave(todo.id, { description: next });
+    } catch (err) {
+      // Zurueck auf den gespeicherten Stand; der Haken springt zurueck.
+      setDescription(previous);
+      setOriginal((o) => ({ ...o, description: previous }));
+      setError(String(err));
+    }
+  }
+
   // Enter gehoert im Textfeld dem Zeilenumbruch, Strg+Enter sichert.
   function handleKeyDown(e: KeyboardEvent<HTMLElement>) {
     if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
@@ -146,6 +215,9 @@ export function TodoDetailModal({
       void handleSave();
     }
   }
+
+  // Zeigt den gespeicherten Stand: der Status wird hier nicht bearbeitet.
+  const completedLabel = formatCompletedAt(todo.completed_at);
 
   return (
     <Modal
@@ -210,7 +282,7 @@ export function TodoDetailModal({
               {description.trim() === "" ? (
                 <p className="muted">Keine Beschreibung</p>
               ) : (
-                <Markdown text={description} />
+                <Markdown text={description} onToggleTask={(index) => void handleToggleTask(index)} />
               )}
             </div>
           )}
@@ -229,7 +301,16 @@ export function TodoDetailModal({
               className={dueDate ? "edit-date-input" : "edit-date-input date-empty"}
               type="date"
               value={dueDate}
-              onChange={(e) => setDueDate(e.currentTarget.value)}
+              onChange={(e) => changeDueDate(e.currentTarget.value)}
+            />
+          </div>
+
+          <div className="todo-modal-field">
+            <label htmlFor="todo-detail-recurrence">Wiederholung</label>
+            <RecurrenceSelect
+              id="todo-detail-recurrence"
+              value={recurrence}
+              onValueChange={changeRecurrence}
             />
           </div>
 
@@ -256,6 +337,16 @@ export function TodoDetailModal({
             onDraftChange={setTagDraft}
           />
         </div>
+
+        {bookedSlots !== null && (
+          <p className="todo-modal-booked">
+            Gebucht: <strong>{formatBookedTime(bookedSlots)}</strong>
+          </p>
+        )}
+
+        {completedLabel && (
+          <p className="todo-modal-completed">Erledigt am {completedLabel}</p>
+        )}
 
         {error && <p className="todo-modal-error">{error}</p>}
       </div>

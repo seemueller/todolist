@@ -17,21 +17,35 @@ import {
   canonicalCategoryName,
   parseTags,
   normalizeTags,
+  nextCompletedAt,
+  nextDueDate,
+  nextRecurrenceAnchor,
+  anchorOf,
+  toRecurrence,
+  toRecurrenceAnchor,
 } from "./types";
-import { TodoStore, TodoFieldsPatch } from "./storeTypes";
+import { toDateKey } from "./timeSlots";
+import { TodoStore, TodoFieldsPatch, StatusResult } from "./storeTypes";
 
 // ── localStorage persistence ─────────────────────────────────────────────
 
-const TODOS_KEY = "todolist_todos";
-const CATEGORIES_KEY = "todolist_categories";
+// Exportiert fuer backupStoreLocal.ts, das den ganzen Bestand auf einmal
+// liest und ersetzt -- dieselben Schluessel, kein zweites Exemplar.
+export const TODOS_KEY = "todolist_todos";
+export const CATEGORIES_KEY = "todolist_categories";
 
-/** Wie eine Aufgabe im localStorage liegt: mit dem Papierkorb-Zeitstempel, den
- *  der `Todo`-Typ bewusst nicht kennt. Gesetzt heisst "liegt im Papierkorb". */
-type StoredTodoRecord = Todo & { deleted_at?: string | null };
+/** Wie eine Aufgabe im localStorage liegt: mit dem Papierkorb-Zeitstempel und
+ *  dem Ankertag der Wiederholung, die der `Todo`-Typ bewusst nicht kennt.
+ *  `deleted_at` gesetzt heisst "liegt im Papierkorb"; `recurrence_anchor` null
+ *  oder fehlend heisst "Tag der Faelligkeit" (siehe `nextDueDate`). */
+export type StoredTodoRecord = Todo & {
+  deleted_at?: string | null;
+  recurrence_anchor?: number | null;
+};
 
-/** Streift den internen Zeitstempel ab, bevor eine Aufgabe den Store verlaesst. */
+/** Streift die internen Felder ab, bevor eine Aufgabe den Store verlaesst. */
 function toTodo(stored: StoredTodoRecord): Todo {
-  const { deleted_at: _deleted, ...todo } = stored;
+  const { deleted_at: _deleted, recurrence_anchor: _anchor, ...todo } = stored;
   return todo;
 }
 
@@ -51,8 +65,15 @@ function isInTrash(stored: StoredTodoRecord): stored is StoredTodoRecord & { del
   return typeof stored.deleted_at === "string";
 }
 
-function generateId(): number {
-  return Date.now() + Math.floor(Math.random() * 1000);
+// Eindeutig gegen die vorhandenen Datensaetze, nicht nur "wahrscheinlich
+// eindeutig": Die Folgeaufgabe einer Serie entsteht in derselben Millisekunde
+// wie das Erledigen, und Zeit plus Zufall 0..999 traf dabei etwa jedes
+// tausendste Mal eine schon vergebene Id.
+function generateId(taken: readonly { id: number }[]): number {
+  const used = new Set(taken.map((t) => t.id));
+  let id = Date.now() + Math.floor(Math.random() * 1000);
+  while (used.has(id)) id += 1;
+  return id;
 }
 
 function now(): string {
@@ -72,7 +93,7 @@ function nextDeletedAt(todos: StoredTodoRecord[]): string {
   return new Date(Math.max(Date.now(), latestMs + 1)).toISOString();
 }
 
-function loadTodos(): StoredTodoRecord[] {
+export function loadTodos(): StoredTodoRecord[] {
   try {
     const raw = localStorage.getItem(TODOS_KEY);
     if (!raw) return [];
@@ -84,12 +105,20 @@ function loadTodos(): StoredTodoRecord[] {
 
 // Holt Eintraege aus aelteren Staenden auf den heutigen Stand: `status` kam
 // mit dem Brett dazu, `description` mit dem Detail-Fenster, `type` mit dem
-// Aufgabentyp, `tags` mit den Tags. Alles davon fehlt in Daten, die davor
-// geschrieben wurden.
+// Aufgabentyp, `tags` mit den Tags, `completed_at` mit dem Rueckblick,
+// `recurrence` mit den wiederkehrenden Aufgaben. Alles davon fehlt in Daten,
+// die davor geschrieben wurden.
 /** Ein Eintrag so, wie ihn ein aelterer Stand geschrieben haben kann: `status`,
- *  `description`, `type` und `tags` koennen fehlen, `priority` kann noch dastehen. */
-type StoredTodo = Omit<StoredTodoRecord, "status" | "description" | "board_order" | "type" | "tags"> &
-  Partial<Pick<StoredTodoRecord, "status" | "description" | "board_order" | "type" | "tags">> & {
+ *  `description`, `type`, `tags`, `completed_at` und `recurrence` koennen
+ *  fehlen, `priority` kann noch dastehen. */
+type StoredTodo = Omit<
+  StoredTodoRecord,
+  "status" | "description" | "board_order" | "type" | "tags" | "completed_at" | "recurrence"
+> &
+  Partial<
+    Pick<StoredTodoRecord, "status" | "description" | "board_order" | "type" | "tags" | "completed_at">
+  > & {
+    recurrence?: string | null;
     priority?: unknown;
   };
 
@@ -104,9 +133,15 @@ function migrateTodos(todos: StoredTodo[]): StoredTodoRecord[] {
     // types.ts, damit beide Speicher dieselbe Regel benutzen.
     const type = toTodoType(todo.type);
     const tags = parseTags(todo.tags);
-    if (todo.status) return { ...todo, description, board_order, type, tags, status: todo.status };
+    // Fehlt der Zeitpunkt, bleibt er unbekannt -- auch bei erledigten
+    // Eintraegen. Kein Raten mit created_at, siehe die Design-Spec.
+    const completed_at = typeof todo.completed_at === "string" ? todo.completed_at : null;
+    const recurrence = toRecurrence(todo.recurrence);
+    const recurrence_anchor = toRecurrenceAnchor(todo.recurrence_anchor);
+    const filled = { ...todo, description, board_order, type, tags, completed_at, recurrence, recurrence_anchor };
+    if (todo.status) return { ...filled, status: todo.status };
     const status: TodoStatus = todo.done ? "done" : "todo";
-    return { ...todo, description, board_order, type, tags, status, done: status === "done" };
+    return { ...filled, status, done: status === "done" };
   });
 }
 
@@ -114,7 +149,7 @@ function saveTodos(todos: StoredTodoRecord[]): void {
   localStorage.setItem(TODOS_KEY, JSON.stringify(todos));
 }
 
-function loadCategories(): Category[] {
+export function loadCategories(): Category[] {
   try {
     const raw = localStorage.getItem(CATEGORIES_KEY);
     if (!raw) return [];
@@ -160,7 +195,7 @@ function addTodo(
 ): Promise<Todo> {
   const todos = loadTodos();
   const todo: Todo = {
-    id: generateId(),
+    id: generateId(todos),
     title,
     description,
     done: false,
@@ -168,11 +203,13 @@ function addTodo(
     type,
     tags: [],
     created_at: now(),
+    completed_at: null,
     due_date: dueDate,
     category_id: categoryId ?? null,
     category_name: categoryId ? findCategory(categoryId)?.name ?? null : null,
     category_color: categoryId ? findCategory(categoryId)?.color ?? null : null,
     board_order: 0,
+    recurrence: null,
   };
   todos.unshift(todo);
   saveTodos(todos);
@@ -220,19 +257,101 @@ async function updateTodoFields(id: number, patch: TodoFieldsPatch): Promise<Tod
     next.category_color = cat?.color ?? null;
   }
   if (patch.tags !== undefined) next.tags = normalizeTags(patch.tags);
+  // Vor dem Ueberschreiben: die Regel braucht den Stand davor.
+  const anchor = nextRecurrenceAnchor(todos[idx], patch);
+  if (anchor !== undefined) next.recurrence_anchor = anchor;
+  if (patch.recurrence !== undefined) next.recurrence = patch.recurrence;
 
   todos[idx] = next;
   saveTodos(todos);
   return Promise.resolve(toTodo(next));
 }
 
-async function updateTodoStatus(id: number, status: TodoStatus): Promise<Todo> {
+/**
+ * Die eine Stelle, an der dieser Store einen Status schreibt -- und damit auch
+ * die, an der eine Aufgabe erledigt wird. Alle drei Statuswege laufen hier
+ * durch, damit die Folgeaufgabe einer wiederkehrenden Aufgabe nicht von der
+ * Bedienung abhaengt (Regel in storeTypes.ts bei `updateTodoStatus`).
+ *
+ * `done` folgt dem Status, `completed_at` der Regel `nextCompletedAt` aus
+ * types.ts. Was beim Erledigen sonst noch mitgeschrieben werden soll, gehoert
+ * hierher -- das Gegenstueck im SQL-Pfad ist `complete_todo_tx` in
+ * src-tauri/src/lib.rs.
+ */
+function writeStatus(
+  todos: StoredTodoRecord[],
+  idx: number,
+  status: TodoStatus,
+  extra: Partial<StoredTodoRecord> = {}
+): StatusResult {
+  const before = todos[idx];
+  const completing = status === "done" && before.status !== "done";
+  const written: StoredTodoRecord = {
+    ...before,
+    ...extra,
+    status,
+    done: status === "done",
+    completed_at: nextCompletedAt(before, status, now()),
+  };
+  todos[idx] = written;
+  let followUp: Todo | undefined;
+  if (completing && before.recurrence !== null) {
+    // Laesst sich kein naechster Termin rechnen (kaputte Faelligkeit), gibt
+    // es keine Folgeaufgabe -- die Wiederholung faellt trotzdem weg, wie in
+    // `recurrence::spawn_follow_up`.
+    followUp = buildFollowUp(before, todos) ?? undefined;
+    written.recurrence = null;
+    written.recurrence_anchor = null;
+    // Nach dem unshift zeigt `idx` auf den Vorgaenger -- darum `written`.
+    if (followUp) todos.unshift({ ...followUp, recurrence_anchor: followUpAnchor(before) });
+  }
+  saveTodos(todos);
+  const result = toTodo(written);
+  return followUp ? { ...result, followUp } : result;
+}
+
+/** Der Anker, den die Folgeaufgabe erbt: der eigene, sonst (Altbestand) der
+ *  Tag, nach dem gerechnet wurde. */
+function followUpAnchor(done: StoredTodoRecord): number | null {
+  return toRecurrenceAnchor(done.recurrence_anchor) ?? anchorOf(done.due_date);
+}
+
+/** Die naechste Aufgabe einer Serie, faellig nach `nextDueDate` ab dem lokalen
+ *  Heute; `null`, wenn sich kein naechster Termin rechnen laesst. */
+function buildFollowUp(done: StoredTodoRecord, taken: readonly { id: number }[]): Todo | null {
+  const recurrence = done.recurrence;
+  if (recurrence === null) return null;
+  const due = nextDueDate(
+    done.due_date,
+    recurrence,
+    toDateKey(new Date()),
+    toRecurrenceAnchor(done.recurrence_anchor)
+  );
+  if (due === null) return null;
+  return {
+    id: generateId(taken),
+    title: done.title,
+    description: done.description,
+    done: false,
+    status: "todo",
+    type: done.type,
+    tags: [...done.tags],
+    created_at: now(),
+    completed_at: null,
+    due_date: due,
+    category_id: done.category_id,
+    category_name: done.category_name,
+    category_color: done.category_color,
+    board_order: 0,
+    recurrence,
+  };
+}
+
+async function updateTodoStatus(id: number, status: TodoStatus): Promise<StatusResult> {
   const todos = loadTodos();
   const idx = todos.findIndex((t) => t.id === id && !isInTrash(t));
   if (idx === -1) throw new Error(`Todo ${id} not found`);
-  todos[idx] = { ...todos[idx], status, done: status === "done" };
-  saveTodos(todos);
-  return Promise.resolve(toTodo(todos[idx]));
+  return Promise.resolve(writeStatus(todos, idx, status));
 }
 
 async function updateTodoBoardOrder(id: number, order: number): Promise<Todo> {
@@ -248,23 +367,18 @@ async function updateTodoStatusAndOrder(
   id: number,
   status: TodoStatus,
   order: number
-): Promise<Todo> {
+): Promise<StatusResult> {
   const todos = loadTodos();
   const idx = todos.findIndex((t) => t.id === id && !isInTrash(t));
   if (idx === -1) throw new Error(`Todo ${id} not found`);
-  todos[idx] = { ...todos[idx], status, done: status === "done", board_order: order };
-  saveTodos(todos);
-  return Promise.resolve(toTodo(todos[idx]));
+  return Promise.resolve(writeStatus(todos, idx, status, { board_order: order }));
 }
 
-async function toggleTodoDone(id: number, done: boolean): Promise<Todo> {
+async function toggleTodoDone(id: number, done: boolean): Promise<StatusResult> {
   const todos = loadTodos();
   const idx = todos.findIndex((t) => t.id === id && !isInTrash(t));
   if (idx === -1) throw new Error(`Todo ${id} not found`);
-  const status: TodoStatus = done ? "done" : "todo";
-  todos[idx] = { ...todos[idx], done, status };
-  saveTodos(todos);
-  return Promise.resolve(toTodo(todos[idx]));
+  return Promise.resolve(writeStatus(todos, idx, done ? "done" : "todo"));
 }
 
 function deleteTodo(id: number): Promise<number> {
@@ -346,7 +460,7 @@ async function addCategory(
   const categories = loadCategories();
   assertNameAvailable(categories, name);
   const cat: Category = {
-    id: generateId(),
+    id: generateId(categories),
     name: canonicalCategoryName(name),
     color,
     created_at: now(),

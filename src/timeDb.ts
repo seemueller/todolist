@@ -49,6 +49,18 @@ export function setBlockNote(date: string, slot: number, note: string): Promise<
   return store().setBlockNote(date, slot, note);
 }
 
+export function setBlockTodo(
+  date: string,
+  slot: number,
+  todoId: number | null
+): Promise<DaySlot[]> {
+  return store().setBlockTodo(date, slot, todoId);
+}
+
+export function countTodoSlots(todoId: number): Promise<number> {
+  return store().countTodoSlots(todoId);
+}
+
 export function clearBlock(date: string, startSlot: number, endSlot: number): Promise<DaySlot[]> {
   return store().clearBlock(date, startSlot, endSlot);
 }

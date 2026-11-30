@@ -136,6 +136,26 @@ test.describe("TodoList App", () => {
     await expect(todoItem).toHaveClass(/type-story/);
   });
 
+  test("hakt eine Checkliste im Detailfenster ab und zeigt den Fortschritt", async ({ page }) => {
+    await page.getByPlaceholder(/Was steht an/i).fill("Einkauf");
+    await page.getByRole("button", { name: /Aufgabe hinzufügen/i }).click();
+
+    await page.getByText("Einkauf").dblclick();
+    await page.locator("#todo-detail-description").fill("- [ ] Milch\n- [ ] Brot");
+    await page.getByRole("button", { name: "Sichern" }).click();
+
+    const badge = page.locator(".todo-list li").first().locator(".checklist-badge");
+    await expect(badge).toHaveText("0/2");
+
+    await page.getByText("Einkauf").dblclick();
+    const milch = page.getByRole("checkbox", { name: "Milch" });
+    await milch.click();
+    await expect(milch).toHaveAttribute("aria-checked", "true");
+    // Der Klick bleibt im Lesemodus und speichert sofort.
+    await expect(page.locator("#todo-detail-description")).toHaveCount(0);
+    await expect(badge).toHaveText("1/2");
+  });
+
   test("shows remaining count correctly", async ({ page }) => {
     const input = page.getByPlaceholder(/Was steht an/i);
     const addButton = page.getByRole("button", { name: /Aufgabe hinzufügen/i });
@@ -968,5 +988,109 @@ test.describe("Aufgabentyp", () => {
     await page.reload();
     await expect(page.locator(".todo-list").getByText("Login-Seite")).toBeVisible();
     await expect(page.locator(".todo-list").getByText("Backend-Job")).toHaveCount(0);
+  });
+
+  test("abhaken einer wiederkehrenden Aufgabe legt die naechste an", async ({ page }) => {
+    await page.goto("/");
+    await expect(page.getByRole("heading", { name: "TodoList" })).toBeVisible();
+
+    await page.getByPlaceholder(/Was steht an/i).fill("Wochenbericht");
+    await page.getByRole("button", { name: /Aufgabe hinzufügen/i }).click();
+
+    await page.locator(".todo-list .title", { hasText: "Wochenbericht" }).dblclick();
+    // Ohne Faelligkeit setzt die Wahl einer Wiederholung das Datum auf heute.
+    await page.getByLabel("Wiederholung").selectOption("weekly");
+    await expect(page.getByLabel("Fällig")).not.toHaveValue("");
+    await page.getByRole("button", { name: "Sichern" }).click();
+    await expect(page.getByRole("heading", { name: "Aufgabe bearbeiten" })).toHaveCount(0);
+
+    const mark = page.getByRole("img", { name: "Wiederholt sich wöchentlich" });
+    await expect(mark).toHaveCount(1);
+
+    await page.getByRole("button", { name: "Wochenbericht als erledigt markieren" }).click();
+
+    // Die erledigte verliert ihre Wiederholung, die neue traegt sie -- offen
+    // steht weiter genau eine Aufgabe, und auch nach dem Neuladen.
+    await page.getByRole("button", { name: "Status Alle" }).click();
+    await expect(page.locator(".todo-list li", { hasText: "Wochenbericht" })).toHaveCount(2);
+    await expect(mark).toHaveCount(1);
+    await expect(page.locator(".todo-list li.done .recurrence-mark")).toHaveCount(0);
+
+    await page.reload();
+    await expect(page.getByRole("img", { name: "Wiederholt sich wöchentlich" })).toHaveCount(1);
+  });
+});
+
+test.describe("Suche und Tastenkürzel", () => {
+  test.beforeEach(async ({ page }) => {
+    await page.goto("/");
+    await expect(page.getByRole("heading", { name: "TodoList" })).toBeVisible();
+  });
+
+  test("findet über Beschreibung und Tags, in Liste und Brett", async ({ page }) => {
+    const input = page.getByPlaceholder(/Was steht an/i);
+    const add = page.getByRole("button", { name: /Aufgabe hinzufügen/i });
+    for (const title of ["Rechnung", "Login-Seite", "Backend-Job"]) {
+      await input.fill(title);
+      await add.click();
+    }
+
+    await page.locator(".todo-list .title", { hasText: "Rechnung" }).dblclick();
+    await page.getByLabel("Beschreibung", { exact: true }).fill("Belege aus dem Ordner");
+    await page.getByRole("button", { name: "Sichern" }).click();
+    await expect(page.getByRole("heading", { name: "Aufgabe bearbeiten" })).toHaveCount(0);
+
+    await page.locator(".todo-list .title", { hasText: "Login-Seite" }).dblclick();
+    const tags = page.getByLabel("Tags", { exact: true });
+    await tags.fill("frontend");
+    await tags.press("Enter");
+    await page.getByRole("button", { name: "Sichern" }).click();
+    await expect(page.getByRole("heading", { name: "Aufgabe bearbeiten" })).toHaveCount(0);
+
+    const list = page.locator(".todo-list");
+    const search = page.getByPlaceholder(/Suche/i);
+    await search.fill("ordner");
+    await expect(list.getByText("Rechnung")).toBeVisible();
+    await expect(list.getByText("Login-Seite")).toHaveCount(0);
+
+    await search.fill("FRONT");
+    await expect(list.getByText("Login-Seite")).toBeVisible();
+    await expect(list.getByText("Backend-Job")).toHaveCount(0);
+
+    await page.getByRole("button", { name: /Zur Ansicht Brett wechseln/i }).click();
+    const board = page.locator(".kanban-wrapper");
+    await expect(board.getByText("Login-Seite")).toBeVisible();
+    await expect(board.getByText("Backend-Job")).toHaveCount(0);
+  });
+
+  test("bedient Ansichten, Suche und Eingabe über die Tastatur", async ({ page }) => {
+    await page.keyboard.press("2");
+    await expect(page.locator(".kanban-wrapper")).toBeVisible();
+    await page.keyboard.press("1");
+    await expect(page.locator(".kanban-wrapper")).toHaveCount(0);
+
+    await page.keyboard.press("/");
+    const search = page.getByPlaceholder(/Suche/i);
+    await expect(search).toBeFocused();
+    // Das "/" selbst landet nicht im Feld.
+    await expect(search).toHaveValue("");
+    await page.keyboard.press("Escape");
+    await expect(search).not.toBeFocused();
+
+    await page.keyboard.press("3");
+    await expect(page.getByPlaceholder(/Was steht an/i)).toHaveCount(0);
+    await page.keyboard.press("n");
+    await expect(page.getByPlaceholder(/Was steht an/i)).toBeFocused();
+    await page.keyboard.type("Per Tastatur");
+    await page.keyboard.press("Enter");
+    await expect(page.locator(".todo-list").getByText("Per Tastatur")).toBeVisible();
+  });
+
+  test("zeigt mit ? die Übersicht der Tastenkürzel", async ({ page }) => {
+    await page.keyboard.press("?");
+    await expect(page.getByRole("heading", { name: "Tastenkürzel" })).toBeVisible();
+    await expect(page.locator(".shortcut-table")).toContainText("Strg+Shift+L");
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("heading", { name: "Tastenkürzel" })).toHaveCount(0);
   });
 });

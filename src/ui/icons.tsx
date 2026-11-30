@@ -124,6 +124,18 @@ export function NoteIcon(props: IconProps) {
   );
 }
 
+/** Zwei Pfeile im Kreis - Aufgabe wiederholt sich. */
+export function RepeatIcon(props: IconProps) {
+  return (
+    <BaseIcon viewBox="0 0 14 14" strokeWidth={1.6} {...props}>
+      <path d="M2.4 6.4A4.6 4.6 0 0 1 10.8 4.4" />
+      <path d="M11.4 1.9v2.8H8.6" />
+      <path d="M11.6 7.6A4.6 4.6 0 0 1 3.2 9.6" />
+      <path d="M2.6 12.1V9.3h2.8" />
+    </BaseIcon>
+  );
+}
+
 /** Schieberegler - Einstellungen der Zeiterfassung. Bei 14px lesbarer als ein Zahnrad. */
 export function SlidersIcon(props: IconProps) {
   return (
@@ -141,6 +153,16 @@ export function ChartIcon(props: IconProps) {
     <BaseIcon viewBox="0 0 14 14" strokeWidth={1.6} {...props}>
       <path d="M2 12h10" />
       <path d="M4 12V7.5M7 12V3M10 12V6" />
+    </BaseIcon>
+  );
+}
+
+/** Liste mit Haken - Rueckblick der Woche (was wurde erledigt). */
+export function ReviewIcon(props: IconProps) {
+  return (
+    <BaseIcon viewBox="0 0 14 14" strokeWidth={1.6} {...props}>
+      <path d="M1.8 3.4l1.2 1.2 2-2.2M1.8 8.4l1.2 1.2 2-2.2" />
+      <path d="M7 3.6h5.2M7 8.6h5.2M7 12h5.2" />
     </BaseIcon>
   );
 }

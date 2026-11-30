@@ -26,6 +26,10 @@ export type Inline =
 export interface ListItem {
   checked: boolean | null;
   children: Inline[];
+  /** Zeile des Punktes in der Quelle (ab 0, Zeilen wie `split("\n")` nach dem
+   *  Vereinheitlichen der Zeilenenden) -- auch innerhalb eines Zitats. Darueber
+   *  schreibt `toggleChecklistItem` genau den Haken um, den der Nutzer sieht. */
+  line: number;
 }
 
 /** Ein Block auf oberster Ebene. */
@@ -65,14 +69,19 @@ function startsBlock(line: string): boolean {
  * setzt das Ergebnis in Elemente um.
  */
 export function parseMarkdown(source: string): Block[] {
-  return parseBlocks(source, 0);
+  const lines = source.replace(/\r\n?/g, "\n").split("\n");
+  return parseBlocks(
+    lines,
+    lines.map((_, index) => index),
+    0,
+  );
 }
 
 /** `depth` zaehlt die Schachtelung der Zitate und bleibt darum intern: als
  *  zweiter Parameter der oeffentlichen Funktion koennte ein Aufrufer die
- *  Schachtelung still abschalten. */
-function parseBlocks(source: string, depth: number): Block[] {
-  const lines = source.replace(/\r\n?/g, "\n").split("\n");
+ *  Schachtelung still abschalten. `origin[i]` ist die Zeile der Quelle, aus der
+ *  `lines[i]` stammt -- im Zitat ohne das `>` davor. */
+function parseBlocks(lines: string[], origin: number[], depth: number): Block[] {
   const blocks: Block[] = [];
   let i = 0;
 
@@ -117,10 +126,12 @@ function parseBlocks(source: string, depth: number): Block[] {
 
     if (QUOTE.test(line)) {
       const body: string[] = [];
+      const bodyOrigin: number[] = [];
       while (i < lines.length) {
         const quoted = QUOTE.exec(lines[i]);
         if (quoted) {
           body.push(quoted[1]);
+          bodyOrigin.push(origin[i]);
           i += 1;
           continue;
         }
@@ -128,6 +139,7 @@ function parseBlocks(source: string, depth: number): Block[] {
         // solange sie nicht selbst einen Block beginnt.
         if (lines[i].trim() !== "" && !startsBlock(lines[i])) {
           body.push(lines[i]);
+          bodyOrigin.push(origin[i]);
           i += 1;
           continue;
         }
@@ -136,7 +148,7 @@ function parseBlocks(source: string, depth: number): Block[] {
       const inner =
         depth >= MAX_QUOTE_DEPTH
           ? [{ kind: "paragraph" as const, children: parseInline(body.join("\n")) }]
-          : parseBlocks(body.join("\n"), depth + 1);
+          : parseBlocks(body, bodyOrigin, depth + 1);
       blocks.push({ kind: "quote", blocks: inner });
       continue;
     }
@@ -151,10 +163,15 @@ function parseBlocks(source: string, depth: number): Block[] {
       const items: ListItem[] = [];
       let itemLines: string[] = [];
       let itemChecked: boolean | null = null;
+      let itemLine = 0;
 
       const flush = () => {
         if (itemLines.length === 0) return;
-        items.push({ checked: itemChecked, children: parseInline(itemLines.join("\n")) });
+        items.push({
+          checked: itemChecked,
+          children: parseInline(itemLines.join("\n")),
+          line: itemLine,
+        });
         itemLines = [];
         itemChecked = null;
       };
@@ -168,6 +185,7 @@ function parseBlocks(source: string, depth: number): Block[] {
 
         if (match) {
           flush();
+          itemLine = origin[i];
           const task = TASK.exec(match[3]);
           if (task) {
             itemChecked = task[1].toLowerCase() === "x";
@@ -434,4 +452,92 @@ function matchEmphasis(
     };
   }
   return null;
+}
+
+// --- Checklisten -----------------------------------------------------------
+//
+// Was ein Checklistenpunkt ist, entscheidet allein der Parser oben. Die
+// Funktionen hier bauen auf `parseMarkdown` auf, statt die Regel mit eigenen
+// Mustern nachzubauen: `- [ ]` in einem Codeblock zaehlt dadurch nirgends,
+// und die n-te angezeigte Checkbox ist garantiert die n-te umgeschriebene.
+
+/** Alle Checklistenpunkte in Lesereihenfolge, auch die in Zitaten. */
+export function checklistItems(source: string): ListItem[] {
+  const items: ListItem[] = [];
+  const walk = (blocks: Block[]) => {
+    for (const block of blocks) {
+      if (block.kind === "quote") walk(block.blocks);
+      else if (block.kind === "list") {
+        for (const item of block.items) if (item.checked !== null) items.push(item);
+      }
+    }
+  };
+  walk(parseMarkdown(source));
+  return items;
+}
+
+/** Fortschritt einer Checkliste in der Beschreibung. */
+export interface ChecklistProgress {
+  done: number;
+  total: number;
+}
+
+/** `{ done, total }` der Checkboxen, `null` wenn es keine gibt. */
+export function checklistProgress(source: string): ChecklistProgress | null {
+  // Ohne `[ ]`/`[x]` irgendwo kann es keinen Punkt geben -- das spart der
+  // Liste das Parsen jeder gewoehnlichen Beschreibung.
+  if (!/\[[ xX]\]/.test(source)) return null;
+  const items = checklistItems(source);
+  if (items.length === 0) return null;
+  return { done: items.filter((item) => item.checked).length, total: items.length };
+}
+
+/** Der Anfang einer Punktzeile bis einschliesslich `[`, dann der Haken. Zitat-
+ *  zeichen davor gehoeren dazu, weil `ListItem.line` auch in Zitate zeigt. */
+const TASK_LINE = /^((?:\s{0,3}>\s?)*\s*(?:[-*+]|\d{1,9}[.)])\s+\[)([ xX])\]/;
+
+/**
+ * Schaltet den `index`-ten Checklistenpunkt (ab 0, Lesereihenfolge) um:
+ * `[ ]` wird `[x]`, `[x]`/`[X]` wird `[ ]`. Nur dieses eine Zeichen aendert
+ * sich, Zeilenenden und alles andere bleiben, wie sie waren. Ein Index, zu
+ * dem es keinen Punkt gibt, laesst die Quelle unveraendert.
+ */
+export function toggleChecklistItem(source: string, index: number): string {
+  const item = checklistItems(source)[index];
+  if (!Number.isInteger(index) || item === undefined) return source;
+
+  // Die Trenner bleiben im Ergebnis stehen (gerade Stellen: Zeilen), damit
+  // `\r\n` nicht still zu `\n` wird.
+  const parts = source.split(/(\r\n|\r|\n)/);
+  const at = item.line * 2;
+  const line = parts[at];
+  if (line === undefined) return source;
+  const match = TASK_LINE.exec(line);
+  if (!match) return source;
+
+  const mark = match[2] === " " ? "x" : " ";
+  parts[at] = match[1] + mark + line.slice(match[1].length + 1);
+  return parts.join("");
+}
+
+/**
+ * Die Beschreibung als einzeilige Vorschau fuer die Brett-Karte: Zeilen-
+ * marker (Ueberschrift, Zitat, Aufzaehlung, Haken) und die Zaunzeilen von
+ * Codebloecken fallen weg, die Zeilen stehen mit Leerzeichen hintereinander.
+ * Ohne das sah eine Checkliste auf der Karte aus wie `- [ ] a - [x] b`.
+ */
+export function descriptionPreview(source: string): string {
+  return source
+    .split(/\r\n|\r|\n/)
+    .filter((line) => !FENCE.test(line))
+    .map((line) =>
+      line
+        .replace(/^(?:\s{0,3}>\s?)+/, "")
+        .replace(/^\s*#{1,6}\s+/, "")
+        .replace(/^\s*(?:[-*+]|\d{1,9}[.)])\s+/, "")
+        .replace(/^\[[ xX]\]\s+/, "")
+        .trim(),
+    )
+    .filter((line) => line !== "")
+    .join(" ");
 }

@@ -4,6 +4,12 @@ import { TodoDetailModal } from "./TodoDetailModal";
 import { Category, Todo } from "./types";
 import { TODO_MODAL_SIZE_KEY } from "./listPrefs";
 
+// Die gebuchte Zeit kommt aus dem Zeit-Speicher; hier je Test einstellbar.
+const countTodoSlots = vi.fn((_id: number) => Promise.resolve(0));
+vi.mock("./timeDb", () => ({
+  countTodoSlots: (id: number) => countTodoSlots(id),
+}));
+
 const categories: Category[] = [
   { id: 1, name: "Arbeit", color: "#7cc3f7", created_at: "2026-01-01T00:00:00.000Z", time_kind: "internal" },
 ];
@@ -18,11 +24,13 @@ function makeTodo(overrides: Partial<Todo> = {}): Todo {
     type: "task",
     tags: [],
     created_at: "2026-09-13T10:00:00.000Z",
+    completed_at: null,
     due_date: null,
     category_id: null,
     category_name: null,
     category_color: null,
     board_order: 0,
+    recurrence: null,
     ...overrides,
   };
 }
@@ -80,6 +88,20 @@ describe("TodoDetailModal — Fenstergroesse", () => {
   it("schreibt beim blossen Oeffnen nichts in die Vorlieben", () => {
     renderModal();
     expect(localStorage.getItem(TODO_MODAL_SIZE_KEY)).toBeNull();
+  });
+});
+
+describe("TodoDetailModal — Erledigt am", () => {
+  it("zeigt den Zeitpunkt, wenn die Aufgabe einen hat", () => {
+    // Aus lokalen Bestandteilen, damit der Test in jeder Zeitzone gilt.
+    const completedAt = new Date(2026, 10, 30, 14, 5).toISOString();
+    renderModal({ status: "done", done: true, completed_at: completedAt });
+    expect(screen.getByText("Erledigt am 30.11.2026, 14:05")).toBeInTheDocument();
+  });
+
+  it("zeigt nichts ohne Zeitpunkt -- offen oder vor dem Update erledigt", () => {
+    renderModal({ status: "done", done: true, completed_at: null });
+    expect(screen.queryByText(/Erledigt am/)).not.toBeInTheDocument();
   });
 });
 
@@ -300,6 +322,48 @@ describe("TodoDetailModal", () => {
     });
   });
 
+  it("sichert eine gewaehlte Wiederholung", async () => {
+    const { onSave } = renderModal({ due_date: "2026-09-20" });
+
+    fireEvent.change(screen.getByLabelText("Wiederholung"), { target: { value: "monthly" } });
+    fireEvent.click(screen.getByRole("button", { name: /Sichern/i }));
+
+    await waitFor(() => {
+      expect(onSave).toHaveBeenCalledWith(7, { recurrence: "monthly" });
+    });
+  });
+
+  it("setzt die Faelligkeit auf heute, wenn ohne Datum eine Wiederholung gewaehlt wird", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 10, 30, 9, 0));
+    try {
+      const { onSave } = renderModal({ due_date: null });
+
+      fireEvent.change(screen.getByLabelText("Wiederholung"), { target: { value: "weekdays" } });
+      expect(screen.getByLabelText(/Fällig/i)).toHaveValue("2026-11-30");
+      fireEvent.click(screen.getByRole("button", { name: /Sichern/i }));
+
+      await waitFor(() => {
+        expect(onSave).toHaveBeenCalledWith(7, { dueDate: "2026-11-30", recurrence: "weekdays" });
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("macht die Aufgabe einmalig, wenn die Faelligkeit geleert wird", async () => {
+    const { onSave } = renderModal({ due_date: "2026-09-20", recurrence: "weekly" });
+    expect(screen.getByLabelText("Wiederholung")).toHaveValue("weekly");
+
+    fireEvent.change(screen.getByLabelText(/Fällig/i), { target: { value: "" } });
+    expect(screen.getByLabelText("Wiederholung")).toHaveValue("");
+    fireEvent.click(screen.getByRole("button", { name: /Sichern/i }));
+
+    await waitFor(() => {
+      expect(onSave).toHaveBeenCalledWith(7, { dueDate: null, recurrence: null });
+    });
+  });
+
   it("sets categoryId to null in the patch when the category is reset to none", async () => {
     const { onSave } = renderModal({ category_id: 1, category_name: "Arbeit", category_color: "#7cc3f7" });
 
@@ -441,5 +505,96 @@ describe("TodoDetailModal tags", () => {
     fireEvent.change(field, { target: { value: "frontend" } });
     fireEvent.keyDown(field, { key: "Enter", ctrlKey: true });
     await waitFor(() => expect(onSave).toHaveBeenCalledWith(7, { tags: ["frontend"] }));
+  });
+});
+
+describe("TodoDetailModal Checkliste", () => {
+  const LIST = "```\n- [ ] Beispiel\n```\n- [ ] Milch\n- [x] Brot";
+
+  it("speichert einen Haken sofort, ohne zu schliessen oder umzuschalten", async () => {
+    const { onSave, onClose } = renderModal({ description: LIST });
+
+    fireEvent.click(screen.getByRole("checkbox", { name: "Milch" }));
+
+    await waitFor(() =>
+      expect(onSave).toHaveBeenCalledWith(7, {
+        description: "```\n- [ ] Beispiel\n```\n- [x] Milch\n- [x] Brot",
+      }),
+    );
+    expect(onClose).not.toHaveBeenCalled();
+    expect(screen.getByRole("checkbox", { name: "Milch" })).toHaveAttribute("aria-checked", "true");
+    // Weiter im Lesemodus: kein Textfeld.
+    expect(screen.getByRole("button", { name: "Beschreibung bearbeiten" })).toBeInTheDocument();
+  });
+
+  it("sieht den gespeicherten Haken beim Sichern nicht als Aenderung", async () => {
+    const { onSave, onClose } = renderModal({ description: LIST });
+
+    fireEvent.click(screen.getByRole("checkbox", { name: "Brot" }));
+    await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
+
+    fireEvent.click(screen.getByRole("button", { name: "Sichern" }));
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(onSave).toHaveBeenCalledTimes(1);
+  });
+
+  it("aendert bei ungesichertem Text nur den Entwurf", async () => {
+    const { onSave } = renderModal({ description: "- [ ] a" });
+
+    fireEvent.click(screen.getByRole("button", { name: "Beschreibung bearbeiten" }));
+    fireEvent.change(screen.getByLabelText("Beschreibung"), { target: { value: "- [ ] a\n- [ ] b" } });
+    fireEvent.click(screen.getByRole("button", { name: "Beschreibung lesen" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "b" }));
+
+    expect(screen.getByRole("checkbox", { name: "b" })).toHaveAttribute("aria-checked", "true");
+    expect(onSave).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Sichern" }));
+    await waitFor(() => expect(onSave).toHaveBeenCalledWith(7, { description: "- [ ] a\n- [x] b" }));
+  });
+
+  it("nimmt den Haken zurueck, wenn das Speichern scheitert", async () => {
+    const onSave = vi.fn().mockRejectedValue(new Error("Platte voll"));
+    render(
+      <TodoDetailModal
+        todo={makeTodo({ description: "- [ ] a" })}
+        categories={categories}
+        onSave={onSave}
+        onClose={() => {}}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("checkbox", { name: "a" }));
+
+    expect(await screen.findByText(/Platte voll/)).toBeInTheDocument();
+    expect(screen.getByRole("checkbox", { name: "a" })).toHaveAttribute("aria-checked", "false");
+  });
+});
+
+describe("TodoDetailModal — gebuchte Zeit", () => {
+  beforeEach(() => {
+    localStorage.clear();
+    countTodoSlots.mockReset();
+  });
+
+  it("zeigt die Summe aller auf die Aufgabe gebuchten Viertelstunden", async () => {
+    countTodoSlots.mockResolvedValue(9);
+    renderModal();
+    expect(await screen.findByText("2 h 15 min")).toBeInTheDocument();
+    expect(screen.getByText(/Gebucht:/)).toBeInTheDocument();
+    expect(countTodoSlots).toHaveBeenCalledWith(7);
+  });
+
+  it("zeigt 0 min, solange nichts gebucht ist", async () => {
+    countTodoSlots.mockResolvedValue(0);
+    renderModal();
+    expect(await screen.findByText("0 min")).toBeInTheDocument();
+  });
+
+  it("laesst die Zeile weg, wenn das Lesen scheitert", async () => {
+    countTodoSlots.mockRejectedValue(new Error("kaputt"));
+    renderModal();
+    await waitFor(() => expect(countTodoSlots).toHaveBeenCalled());
+    expect(screen.queryByText(/Gebucht:/)).not.toBeInTheDocument();
   });
 });

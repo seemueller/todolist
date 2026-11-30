@@ -10,7 +10,13 @@ import {
   saveTagFilters,
   saveTodoModalSize,
   saveTypeFilter,
+  loadDueReminderEnabled,
+  loadDueReminderLastDay,
+  saveDueReminderEnabled,
+  saveDueReminderLastDay,
   ACTIVE_TAG_FILTER_KEY,
+  DUE_REMINDER_ENABLED_KEY,
+  DUE_REMINDER_LAST_DAY_KEY,
   STATUS_FILTER_KEY,
   TAG_FILTERS_KEY,
   TODO_MODAL_SIZE_KEY,
@@ -148,5 +154,36 @@ describe("tag filters", () => {
   it("vergisst eine aktive Id, zu der es keinen Filter mehr gibt", () => {
     saveActiveTagFilterId("weg");
     expect(loadActiveTagFilterId([FILTER])).toBeNull();
+  });
+});
+
+describe("listPrefs: Erinnerung an faellige Aufgaben", () => {
+  beforeEach(() => localStorage.clear());
+
+  it("ist ohne gespeicherten Wert eingeschaltet", () => {
+    expect(loadDueReminderEnabled()).toBe(true);
+  });
+
+  it("bleibt bei unbekanntem Wert eingeschaltet", () => {
+    localStorage.setItem(DUE_REMINDER_ENABLED_KEY, "quatsch");
+    expect(loadDueReminderEnabled()).toBe(true);
+  });
+
+  it("liest Ab- und Einschalten zurueck", () => {
+    saveDueReminderEnabled(false);
+    expect(loadDueReminderEnabled()).toBe(false);
+    saveDueReminderEnabled(true);
+    expect(loadDueReminderEnabled()).toBe(true);
+  });
+
+  it("merkt sich den Tag der letzten Pruefung", () => {
+    expect(loadDueReminderLastDay()).toBeNull();
+    saveDueReminderLastDay("2026-11-30");
+    expect(loadDueReminderLastDay()).toBe("2026-11-30");
+  });
+
+  it("verwirft einen Merker, der kein Datum ist", () => {
+    localStorage.setItem(DUE_REMINDER_LAST_DAY_KEY, "gestern");
+    expect(loadDueReminderLastDay()).toBeNull();
   });
 });

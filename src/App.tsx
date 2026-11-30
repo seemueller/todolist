@@ -11,6 +11,7 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 import {
@@ -43,17 +44,21 @@ import {
   type TypeFilter,
 } from "./listPrefs";
 import { isTauri } from "./sqlClient";
-import type { TodoFieldsPatch } from "./storeTypes";
+import type { StatusResult, TodoFieldsPatch } from "./storeTypes";
 import { matchesTagFilter, type TagFilter } from "./tagFilter";
-import { CATEGORY_COLORS, Category, TODO_TYPE_LABELS, computeBoardOrder, needsRebalance, normalizeTags, rebalanceBoardOrders, sortBoardTodos, sortCategories, sortTodos, type TimeKind, Todo, TodoStatus, type TodoType } from "./types";
+import { CATEGORY_COLORS, Category, TODO_TYPE_LABELS, computeBoardOrder, matchesSearch, isDueToday, isDueUpcoming, isOverdue, needsRebalance, normalizeTags, rebalanceBoardOrders, sortBoardTodos, sortCategories, sortTodos, type TimeKind, Todo, TodoStatus, type TodoType } from "./types";
 import { APP_VERSION, CHANGELOG } from "./version";
 import { readableInk } from "./contrast";
 import { CustomTitleBar } from "./CustomTitleBar";
 import { McpSettings } from "./McpSettings";
+import { DataSettings } from "./DataSettings";
 import { TimeTrackingView } from "./TimeTrackingView";
 import { TagFilterEditor } from "./TagFilterEditor";
 import { TodoDetailModal } from "./TodoDetailModal";
+import { ReminderSettings } from "./ReminderSettings";
+import { useDueReminder } from "./useDueReminder";
 import { TrashModal } from "./TrashModal";
+import { SHORTCUTS, VIEW_SHORTCUT_KEYS, useShortcuts } from "./useShortcuts";
 
 /** Die drei Ansichten der App. */
 type ViewMode = "list" | "kanban" | "time";
@@ -64,8 +69,10 @@ const VIEW_OPTIONS: { mode: ViewMode; label: string; Icon: typeof ListViewIcon }
   { mode: "kanban", label: "Brett", Icon: BoardViewIcon },
   { mode: "time", label: "Zeit", Icon: ClockViewIcon },
 ];
+import { descriptionPreview } from "./markdown";
 import {
   BoardViewIcon,
+  ChecklistBadge,
   CategoryBadge,
   CATEGORY_BADGE_FALLBACK,
   CategorySelect,
@@ -85,6 +92,7 @@ import {
   ListViewIcon,
   Modal,
   NoteIcon,
+  RecurrenceMark,
   PencilIcon,
   PlusIcon,
   TagChip,
@@ -104,27 +112,6 @@ import "./App.css";
 const LIST_VISIBLE_TAGS = 3;
 
 type DueDateFilter = "all" | "today" | "overdue" | "upcoming" | "none";
-
-function todayStr(): string {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-}
-
-function isDueToday(dueDate: string | null): boolean {
-  if (!dueDate) return false;
-  return dueDate === todayStr();
-}
-
-function isOverdue(dueDate: string | null): boolean {
-  if (!dueDate) return false;
-  return dueDate < todayStr();
-}
-
-function isDueUpcoming(dueDate: string | null): boolean {
-  if (!dueDate) return false;
-  const today = todayStr();
-  return dueDate > today;
-}
 
 function formatDate(dueDate: string): string {
   const [y, m, d] = dueDate.split("-").map(Number);
@@ -174,6 +161,8 @@ function App({ migrationError = null }: AppProps) {
   const [newCategoryId, setNewCategoryId] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(migrationError);
+  // Systembenachrichtigung zu faelligen Aufgaben; erst, wenn die Liste geladen ist.
+  useDueReminder(loading ? null : todos);
   // Die zuletzt geloeschte Aufgabe, solange das Rueckgaengig angeboten wird.
   // Nur eine: das naechste Loeschen ersetzt den Eintrag, statt Hinweise zu
   // stapeln. Kein Timer -- nichts verschwindet, waehrend jemand hinsieht.
@@ -381,22 +370,52 @@ function App({ migrationError = null }: AppProps) {
   // Der Interceptor selbst wird in main.tsx installiert, noch vor dem ersten
   // Render -- sonst fehlten im Panel genau die Meldungen des Starts.
 
-  useEffect(() => {
-    if (!import.meta.env.DEV) return;
-    // Der globale Typ, nicht Reacts synthetischer: das Ereignis kommt hier
-    // direkt vom document, nicht aus einem JSX-Handler.
-    function handleKey(e: globalThis.KeyboardEvent) {
-      if (e.ctrlKey && e.shiftKey && e.key === "L") {
-        e.preventDefault();
-        setShowDebug((d) => !d);
+  // Tastenkuerzel (src/useShortcuts.ts). Das Zielfeld fuer N und / existiert
+  // in der Zeit-Ansicht nicht: dann erst zur Liste wechseln und nach dem
+  // Render fokussieren -- darum der ausstehende Fokus in einer Ref, die der
+  // Effekt nach dem Ansichtswechsel abholt.
+  const addInputRef = useRef<HTMLInputElement>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const requestFocus = useRef<{ current: HTMLInputElement | null } | null>(null);
+  const [showShortcuts, setShowShortcuts] = useState(false);
+  const closeShortcuts = useCallback(() => setShowShortcuts(false), []);
+
+  const focusField = useCallback(
+    (ref: { current: HTMLInputElement | null }) => {
+      if (ref.current) {
+        ref.current.focus();
+        ref.current.select();
+        return;
       }
-    }
-    document.addEventListener("keydown", handleKey);
-    return () => document.removeEventListener("keydown", handleKey);
-  }, []);
+      // Nur in der Zeit-Ansicht fehlt das Feld: erst nach dem Render der
+      // Liste existiert es; die Ref haelt fest, welches gemeint war.
+      requestFocus.current = ref;
+      setViewMode("list");
+    },
+    []
+  );
+  useEffect(() => {
+    const ref = requestFocus.current;
+    if (!ref?.current) return;
+    requestFocus.current = null;
+    ref.current.focus();
+  }, [viewMode]);
+
+  useShortcuts(
+    {
+      onNew: () => focusField(addInputRef),
+      onSearch: () => focusField(searchInputRef),
+      onView: setViewMode,
+      onHelp: () => setShowShortcuts(true),
+      // Das Debug-Panel gibt es nur im Entwicklungsmodus.
+      onDebug: import.meta.env.DEV ? () => setShowDebug((d) => !d) : undefined,
+    },
+    [addInputRef, searchInputRef]
+  );
 
   const closeChangelog = useCallback(() => setShowChangelog(false), []);
   const closeMcp = useCallback(() => setShowMcp(false), []);
+  const reloadAfterImport = useCallback(() => window.location.reload(), []);
 
   useEffect(() => {
     if (!checkUpdate) return;
@@ -474,12 +493,24 @@ function App({ migrationError = null }: AppProps) {
       setTimeout(() => setBurstId(null), 800);
     }
     try {
-      const updated = await toggleTodoDone(todo.id, !todo.done);
-      setTodos((prev) => prev.map((t) => (t.id === updated.id ? updated : t)));
+      applyStatusResult(await toggleTodoDone(todo.id, !todo.done));
       setError(null);
     } catch (err) {
       setError(String(err));
     }
+  }
+
+  /**
+   * Legt das Ergebnis eines Statuswechsels in den State: die Aufgabe ersetzt
+   * ihren alten Stand, eine beim Erledigen entstandene Folgeaufgabe kommt
+   * vorne dazu -- ohne Nachladen. `followUp` wird abgestreift, damit es nicht
+   * an der Aufgabe im State haengen bleibt.
+   */
+  function applyStatusResult({ followUp, ...updated }: StatusResult) {
+    setTodos((prev) => {
+      const next = prev.map((t) => (t.id === updated.id ? updated : t));
+      return followUp ? sortTodos([followUp, ...next]) : next;
+    });
   }
 
   async function handleDelete(id: number) {
@@ -554,9 +585,10 @@ function App({ migrationError = null }: AppProps) {
         (t) =>
           (boardCategories.size === 0 || boardCategories.has(t.category_id)) &&
           (boardType === "all" || t.type === boardType) &&
-          (activeTagFilter === null || matchesTagFilter(t.tags, activeTagFilter))
+          (activeTagFilter === null || matchesTagFilter(t.tags, activeTagFilter)) &&
+          matchesSearch(t, searchQuery)
       ),
-    [todos, boardCategories, boardType, activeTagFilter]
+    [todos, boardCategories, boardType, activeTagFilter, searchQuery]
   );
 
   const kanbanLanes: { status: TodoStatus; label: string; icon: ReactNode; color: string }[] = [
@@ -607,6 +639,14 @@ function App({ migrationError = null }: AppProps) {
     // Was der Rebalance-Pfad schon weggeschrieben hat. Steht ausserhalb des
     // try, weil es auch der Fehlerzweig braucht.
     const written: Todo[] = [];
+    // Die Folgeaufgabe, falls der Zug eine wiederkehrende Aufgabe erledigt.
+    // Getrennt von `written`, damit `followUp` nicht an der Karte im State
+    // haengen bleibt -- dieselbe Trennung wie in applyStatusResult.
+    let followUp: Todo | undefined;
+    const withWritten = (prev: Todo[]): Todo[] => {
+      const next = prev.map((t) => written.find((w) => w.id === t.id) ?? t);
+      return followUp ? sortTodos([followUp, ...next]) : next;
+    };
 
     try {
       if (needsRebalance(before, after)) {
@@ -629,20 +669,27 @@ function App({ migrationError = null }: AppProps) {
         ordered.splice(fullPlace, 0, dragged);
         const positions = rebalanceBoardOrders(ordered);
         for (const { id, board_order } of positions) {
-          written.push(
-            id === todoId && dragged.status !== targetStatus
-              ? await updateTodoStatusAndOrder(id, targetStatus, board_order)
-              : await updateTodoBoardOrder(id, board_order)
-          );
+          if (id === todoId && dragged.status !== targetStatus) {
+            const { followUp: spawned, ...moved } = await updateTodoStatusAndOrder(
+              id,
+              targetStatus,
+              board_order
+            );
+            followUp = spawned;
+            written.push(moved);
+          } else {
+            written.push(await updateTodoBoardOrder(id, board_order));
+          }
         }
-        setTodos((prev) => prev.map((t) => written.find((w) => w.id === t.id) ?? t));
+        setTodos(withWritten);
       } else {
         const order = computeBoardOrder(before, after);
-        const updated =
-          dragged.status === targetStatus
-            ? await updateTodoBoardOrder(todoId, order)
-            : await updateTodoStatusAndOrder(todoId, targetStatus, order);
-        setTodos((prev) => prev.map((t) => (t.id === updated.id ? updated : t)));
+        if (dragged.status === targetStatus) {
+          const updated = await updateTodoBoardOrder(todoId, order);
+          setTodos((prev) => prev.map((t) => (t.id === updated.id ? updated : t)));
+        } else {
+          applyStatusResult(await updateTodoStatusAndOrder(todoId, targetStatus, order));
+        }
       }
 
       // Das Feuerwerk gehoert an den Wechsel nach "erledigt", nicht an jedes
@@ -660,7 +707,7 @@ function App({ migrationError = null }: AppProps) {
       // Datenbank; die muss auch auf den Schirm, sonst zeigt das Brett bis zum
       // naechsten Laden eine Reihenfolge, die es so nicht mehr gibt.
       if (written.length > 0) {
-        setTodos((prev) => prev.map((t) => written.find((w) => w.id === t.id) ?? t));
+        setTodos(withWritten);
       }
       console.error(`drag: Verschieben von Aufgabe ${todoId} fehlgeschlagen:`, String(err));
       setError(String(err));
@@ -856,10 +903,7 @@ function App({ migrationError = null }: AppProps) {
     if (statusFilter === "done" && !todo.done) return false;
     if (categoryFilter !== null && todo.category_id !== categoryFilter) return false;
     if (activeTagFilter && !matchesTagFilter(todo.tags, activeTagFilter)) return false;
-    if (searchQuery) {
-      const query = searchQuery.toLowerCase();
-      if (!todo.title.toLowerCase().includes(query)) return false;
-    }
+    if (!matchesSearch(todo, searchQuery)) return false;
     return true;
   });
 
@@ -872,6 +916,20 @@ function App({ migrationError = null }: AppProps) {
   // Beide Ansichten teilen sich diese eine Fehlermeldung -- die Liste zeigt
   // sie an ihrer angestammten Stelle, das Brett hat sonst keine.
   const errorBanner = error && <p className="error">Fehler: {error}</p>;
+
+  // Ein Suchfeld fuer Liste und Brett, mit geteiltem Suchtext wie beim
+  // Tag-Filter. Es steht nie in beiden Ansichten zugleich im DOM.
+  const searchInput = (
+    <input
+      ref={searchInputRef}
+      type="text"
+      className="search-input"
+      placeholder="Suche in Titel, Beschreibung, Tags …"
+      aria-label="Suche"
+      value={searchQuery}
+      onChange={(e) => setSearchQuery(e.currentTarget.value)}
+    />
+  );
 
   return (
     <div className="app-shell">
@@ -889,7 +947,7 @@ function App({ migrationError = null }: AppProps) {
                 active={viewMode === mode}
                 onClick={() => setViewMode(mode)}
                 aria-label={`Zur Ansicht ${label} wechseln`}
-                title={label}
+                title={`${label} (${VIEW_SHORTCUT_KEYS[mode]})`}
               >
                 <Icon />
                 {label}
@@ -901,6 +959,7 @@ function App({ migrationError = null }: AppProps) {
         {viewMode !== "time" && (
         <form className="add-form" onSubmit={handleAdd}>
           <input
+            ref={addInputRef}
             type="text"
             placeholder="Was steht an?"
             value={newTitle}
@@ -971,13 +1030,7 @@ function App({ migrationError = null }: AppProps) {
             <TypeFilterBar value={typeFilter} onValueChange={changeTypeFilter} />
           </div>
           <div className="filter-row">
-            <input
-              type="text"
-              className="search-input"
-              placeholder="Suche..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.currentTarget.value)}
-            />
+            {searchInput}
             <CategorySelect
               className={categoryFilter != null ? "filter-select is-active" : "filter-select"}
               categories={categories}
@@ -1102,6 +1155,9 @@ function App({ migrationError = null }: AppProps) {
                   </DueDateBadge>
                 )}
 
+                {todo.recurrence && <RecurrenceMark recurrence={todo.recurrence} />}
+                <ChecklistBadge description={todo.description} />
+
                 <TypeBadge type={todo.type} />
 
                 {todo.tags.length > 0 && (
@@ -1197,6 +1253,7 @@ function App({ migrationError = null }: AppProps) {
               CategoryBadge auch -- hier als Rahmen, damit der aktive Chip
               weiterhin die Tintenflaeche tragen kann. */}
           <div className="board-filter-bar">
+          {searchInput}
           <TypeFilterBar value={boardType} onValueChange={setBoardType} />
           <TagFilterSelect
             filters={tagFilters}
@@ -1289,22 +1346,24 @@ function App({ migrationError = null }: AppProps) {
                         >
                           <span className="kanban-card-title">{todo.title}</span>
 
-                          {/* Der Umbruch wird fuer die Vorschau zum Leerzeichen, damit
-                              -webkit-line-clamp zwei Zeilen Text zeigt statt zwei Zeilen
-                              bis zum ersten Umbruch. */}
+                          {/* Die Vorschau ist eine Zeile ohne Markdown-Marker (Liste, Haken,
+                              Ueberschrift): so zeigt -webkit-line-clamp zwei Zeilen Text statt
+                              zwei Zeilen bis zum ersten Umbruch oder lauter "- [ ]". */}
                           {todo.description && (
                             <p className="kanban-card-description">
-                              {todo.description.replace(/\s*\n+\s*/g, " ")}
+                              {descriptionPreview(todo.description)}
                             </p>
                           )}
 
                           <div className="kanban-card-meta">
                             <TypeBadge variant="kanban" type={todo.type} />
+                            <ChecklistBadge variant="kanban" description={todo.description} />
                             {todo.due_date && (
                               <DueDateBadge variant="kanban" overdue={overdue} today={today && !todo.done}>
                                 {formatDate(todo.due_date)}
                               </DueDateBadge>
                             )}
+                            {todo.recurrence && <RecurrenceMark recurrence={todo.recurrence} />}
                             {todo.category_name && (
                               <CategoryBadge variant="kanban" color={todo.category_color}>
                                 {todo.category_name}
@@ -1362,6 +1421,7 @@ function App({ migrationError = null }: AppProps) {
         {viewMode === "time" && (
           <TimeTrackingView
             categories={categories}
+            todos={todos}
             onManageCategories={() => setShowCategoryManager(true)}
           />
         )}
@@ -1392,9 +1452,17 @@ function App({ migrationError = null }: AppProps) {
             type="button"
             className="mcp-btn"
             onClick={() => setShowMcp(true)}
-            aria-label="MCP-Server"
+            aria-label="Einstellungen"
           >
-            MCP
+            Einstellungen
+          </button>
+          <button
+            type="button"
+            className="changelog-btn"
+            onClick={() => setShowShortcuts(true)}
+            title="Tastenkürzel (?)"
+          >
+            Tastenkürzel
           </button>
           <button
             type="button"
@@ -1421,10 +1489,48 @@ function App({ migrationError = null }: AppProps) {
         />
       )}
 
-      {/* MCP-Server: Status, Token und die Zeile fuer den Client */}
+      {/* Einstellungen: Erinnerung, MCP-Server (Status, Token, Client-Zeile) und Daten
+          (Export/Import). Nach einem Import laedt die Seite neu -- Liste, Brett
+          und Zeiterfassung halten jeweils eigenen Zustand. */}
       {showMcp && (
-        <Modal variant="category" title="MCP-Server" onClose={closeMcp} closeLabel="Schließen">
-          <McpSettings />
+        <Modal variant="category" title="Einstellungen" onClose={closeMcp} closeLabel="Schließen">
+          <div className="settings-body">
+            <section className="settings-section" aria-label="Erinnerung">
+              <h3 className="settings-heading">Erinnerung</h3>
+              <ReminderSettings />
+            </section>
+            <section className="settings-section" aria-label="MCP-Server">
+              <h3 className="settings-heading">MCP-Server</h3>
+              <McpSettings />
+            </section>
+            <section className="settings-section" aria-label="Daten">
+              <h3 className="settings-heading">Daten</h3>
+              <DataSettings onImported={reloadAfterImport} />
+            </section>
+          </div>
+        </Modal>
+      )}
+
+      {/* Uebersicht der Tastenkuerzel, gespeist aus SHORTCUTS */}
+      {showShortcuts && (
+        <Modal variant="changelog" title="Tastenkürzel" onClose={closeShortcuts} closeLabel="Schließen">
+          <table className="shortcut-table">
+            <tbody>
+              {SHORTCUTS.map(({ keys, label }) => (
+                <tr key={label}>
+                  <td className="shortcut-keys">
+                    {keys.map((k, i) => (
+                      <Fragment key={k}>
+                        {i > 0 && <span className="shortcut-or">oder</span>}
+                        <kbd>{k}</kbd>
+                      </Fragment>
+                    ))}
+                  </td>
+                  <td>{label}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         </Modal>
       )}
 

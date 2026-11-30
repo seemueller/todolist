@@ -118,7 +118,7 @@ describe("migrateLocalStorage", () => {
 
     const todoCall = execute.mock.calls.find((c) => String(c[0]).includes("INSERT OR IGNORE INTO todos"));
     expect(todoCall).toBeDefined();
-    // params: id, title, description, done, status, type, created_at, due_date, category_id, board_order
+    // params: id, title, description, done, status, type, created_at, due_date, category_id, board_order, completed_at
     const params = todoCall![1] as unknown[];
     expect(params[3]).toBe(1); // done -> 1
     expect(params[4]).toBe("done"); // status derived
@@ -146,6 +146,52 @@ describe("migrateLocalStorage", () => {
     const todoCall = execute.mock.calls.find((c) => String(c[0]).includes("INSERT OR IGNORE INTO todos"));
     expect(String(todoCall![0])).toContain("board_order");
     expect((todoCall![1] as unknown[])[9]).toBe(-2.5);
+  });
+
+  it("nimmt den Erledigt-Zeitpunkt mit, aber nur bei erledigten Aufgaben", async () => {
+    set(TODOS_KEY, [
+      {
+        id: 21,
+        title: "Fertig",
+        done: true,
+        status: "done",
+        created_at: "2026-11-01T10:00:00.000Z",
+        completed_at: "2026-11-30T13:05:00.000Z",
+        due_date: null,
+        category_id: null,
+      },
+      {
+        id: 22,
+        title: "Wieder offen, Rest im Speicher",
+        done: false,
+        status: "todo",
+        created_at: "2026-11-01T10:00:00.000Z",
+        completed_at: "2026-11-30T13:05:00.000Z",
+        due_date: null,
+        category_id: null,
+      },
+      {
+        id: 23,
+        title: "Erledigt vor der Spalte",
+        done: true,
+        created_at: "2026-11-01T10:00:00.000Z",
+        due_date: null,
+        category_id: null,
+      },
+    ]);
+
+    await migrateLocalStorage();
+
+    const todoCalls = execute.mock.calls.filter((c) =>
+      String(c[0]).includes("INSERT OR IGNORE INTO todos")
+    );
+    expect(String(todoCalls[0][0])).toContain("completed_at");
+    // Index 10: der elfte Parameter, nach board_order.
+    expect(todoCalls.map((c) => (c[1] as unknown[])[10])).toEqual([
+      "2026-11-30T13:05:00.000Z",
+      null,
+      null,
+    ]);
   });
 
   it("carries the tags over, normalized", async () => {
@@ -195,8 +241,9 @@ describe("migrateLocalStorage", () => {
     const slotCall = execute.mock.calls.find((c) => String(c[0]).includes("INSERT OR IGNORE INTO time_slots"));
     expect(slotCall).toBeDefined();
     const params = slotCall![1] as unknown[];
-    // date, slot, category_id, note -- category_id rewritten to the surviving id (1)
-    expect(params).toEqual(["2026-01-05", 3, 1, ""]);
+    // date, slot, category_id, note, todo_id -- category_id rewritten to the
+    // surviving id (1); a slot from before migration 18 has no todo.
+    expect(params).toEqual(["2026-01-05", 3, 1, "", null]);
   });
 
   it("resolves a category that already existed in the database under a different id", async () => {
@@ -235,7 +282,7 @@ describe("migrateLocalStorage", () => {
     const slotCall = execute.mock.calls.find((c) => String(c[0]).includes("INSERT OR IGNORE INTO time_slots"));
     expect(slotCall).toBeDefined();
     const slotParams = slotCall![1] as unknown[];
-    expect(slotParams).toEqual(["2026-01-05", 3, 1, ""]);
+    expect(slotParams).toEqual(["2026-01-05", 3, 1, "", null]);
   });
 
   it("still resolves a category that was renamed between two migration attempts", async () => {
@@ -254,7 +301,27 @@ describe("migrateLocalStorage", () => {
       String(c[0]).includes("INSERT OR IGNORE INTO time_slots")
     );
     expect(slotCall).toBeDefined();
-    expect(slotCall![1]).toEqual(["2026-01-05", 3, 555, "Termin"]);
+    expect(slotCall![1]).toEqual(["2026-01-05", 3, 555, "Termin", null]);
+  });
+
+  it("carries a slot's todo over and turns a broken one into null", async () => {
+    set(CATEGORIES_KEY, [{ id: 555, name: "Kunde", color: "#333", created_at: "2026-01-01" }]);
+    set(SLOTS_KEY, [
+      { date: "2026-01-05", slot: 3, category_id: 555, note: "", todo_id: 10 },
+      { date: "2026-01-05", slot: 4, category_id: 555, note: "", todo_id: "zehn" },
+    ]);
+    select.mockResolvedValue([{ id: 555, name: "Kunde" }]);
+
+    await migrateLocalStorage();
+
+    const slotCalls = execute.mock.calls.filter((c) =>
+      String(c[0]).includes("INSERT OR IGNORE INTO time_slots")
+    );
+    expect(String(slotCalls[0][0])).toContain("todo_id");
+    expect(slotCalls.map((c) => c[1])).toEqual([
+      ["2026-01-05", 3, 555, "", 10],
+      ["2026-01-05", 4, 555, "", null],
+    ]);
   });
 
   it("skips a slot whose category does not exist at all", async () => {
@@ -435,7 +502,7 @@ describe("migrateLocalStorage", () => {
 
     const todoCall = execute.mock.calls.find((c) => String(c[0]).includes("INSERT OR IGNORE INTO todos"));
     expect(todoCall).toBeDefined();
-    // id, title, description, done, status, type, created_at, due_date, category_id, board_order
+    // id, title, description, done, status, type, created_at, due_date, category_id, board_order, completed_at
     expect(todoCall![1]).toEqual([
       1,
       "Alt",
@@ -447,6 +514,7 @@ describe("migrateLocalStorage", () => {
       null,
       null,
       0,
+      null,
     ]);
   });
 
@@ -480,6 +548,7 @@ describe("migrateLocalStorage", () => {
       null,
       null,
       0,
+      null,
     ]);
   });
 

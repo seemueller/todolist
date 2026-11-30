@@ -3,7 +3,7 @@ import { render, screen, fireEvent, waitFor, act, within } from "@testing-librar
 import App from "./App";
 import * as db from "./db";
 import { debugLogs, clearDebugLogs, installDebugInterceptor } from "./debug";
-import type { Category, TodoType } from "./types";
+import type { Category, Recurrence, TodoType } from "./types";
 import { ACTIVE_TAG_FILTER_KEY, TAG_FILTERS_KEY } from "./listPrefs";
 
 const invokeMock = vi.fn();
@@ -76,7 +76,12 @@ vi.mock("./CustomTitleBar", () => ({
   CustomTitleBar: () => null,
 }));
 
-const todoBase = { description: "", type: "task" as TodoType, tags: [] as string[], due_date: null, category_id: null as number | null, category_name: null as string | null, category_color: null as string | null, status: "todo" as const, board_order: 0 };
+// Die Zeit-Ansicht hat eigene Tests; hier zaehlt nur, dass sie gezeigt wird.
+vi.mock("./TimeTrackingView", () => ({
+  TimeTrackingView: () => <p>Zeitansicht</p>,
+}));
+
+const todoBase = { description: "", type: "task" as TodoType, tags: [] as string[], due_date: null, category_id: null as number | null, category_name: null as string | null, category_color: null as string | null, status: "todo" as const, board_order: 0, completed_at: null as string | null, recurrence: null as Recurrence | null };
 
 const makeTodo = (overrides = {}) => ({
   id: 1,
@@ -202,6 +207,34 @@ describe("App", () => {
     await waitFor(() => {
       expect(db.toggleTodoDone).toHaveBeenCalledWith(1, true);
     });
+  });
+
+  it("zeigt die Folgeaufgabe einer wiederkehrenden Aufgabe sofort, ohne Nachladen", async () => {
+    const todo = makeTodo({ title: "Timesheet", due_date: "2026-11-30", recurrence: "weekly" });
+    const followUp = makeTodo({
+      id: 2,
+      title: "Timesheet naechste Woche",
+      due_date: "2026-12-07",
+      recurrence: "weekly",
+      created_at: "2026-11-30T09:00:00Z",
+    });
+    vi.mocked(db.listTodos).mockResolvedValue([todo]);
+    vi.mocked(db.toggleTodoDone).mockResolvedValue({
+      ...todo,
+      done: true,
+      status: "done",
+      recurrence: null,
+      followUp,
+    });
+
+    render(<App />);
+    await screen.findByText("Timesheet");
+    expect(screen.getByRole("img", { name: "Wiederholt sich wöchentlich" })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Timesheet als erledigt markieren" }));
+
+    expect(await screen.findByText("Timesheet naechste Woche")).toBeInTheDocument();
+    expect(db.listTodos).toHaveBeenCalledTimes(1);
   });
 
   it("deletes a todo", async () => {
@@ -538,6 +571,20 @@ describe("App", () => {
     await waitFor(() => expect(screen.getByText("Mit Text")).toBeInTheDocument());
 
     expect(screen.getAllByLabelText("Hat eine Beschreibung")).toHaveLength(1);
+  });
+
+  it("zeigt den Fortschritt einer Checkliste in der Zeile", async () => {
+    vi.mocked(db.listTodos).mockResolvedValue([
+      makeTodo({ id: 7, title: "Einkauf", description: "- [x] Milch\n- [ ] Brot\n- [ ] Eier" }),
+      makeTodo({ id: 8, title: "Ohne Liste", description: "nur Text" }),
+    ]);
+
+    render(<App />);
+    await waitFor(() => expect(screen.getByText("Einkauf")).toBeInTheDocument());
+
+    const badges = screen.getAllByRole("img", { name: /Punkten erledigt/ });
+    expect(badges).toHaveLength(1);
+    expect(badges[0]).toHaveTextContent("1/3");
   });
 
   it("opens the detail modal on a double click on the kanban card", async () => {
@@ -957,6 +1004,53 @@ describe("App", () => {
     // Filter aus: "H" muss hinter den dreien stehen, nicht zwischen ihnen.
     fireEvent.click(screen.getByRole("button", { name: "Kategorie Arbeit" }));
     await waitFor(() => expect(titlesNow()).toEqual(["A", "C", "B", "H"]));
+  });
+
+  it("zeigt beim Umnummerieren nach Erledigt die Folgeaufgabe und streift followUp ab", async () => {
+    // A und B stehen in "Erledigt" beide auf 0 -- ein Drop dazwischen
+    // nummeriert die Spalte neu, und dieser Zweig bekommt das StatusResult.
+    const lane = [
+      makeTodo({ id: 1, title: "Serie", due_date: "2026-11-30", recurrence: "weekly" }),
+      makeTodo({ id: 2, title: "Fertig A", status: "done", done: true, board_order: 0, due_date: "2026-01-01" }),
+      makeTodo({ id: 3, title: "Fertig B", status: "done", done: true, board_order: 0, due_date: "2026-02-01" }),
+    ];
+    const followUp = makeTodo({
+      id: 4,
+      title: "Serie naechste Woche",
+      due_date: "2026-12-07",
+      recurrence: "weekly",
+      created_at: "2026-11-30T09:00:00Z",
+    });
+    const container = await renderBoard(lane);
+    vi.mocked(db.updateTodoBoardOrder).mockImplementation((id, order) =>
+      Promise.resolve({ ...lane.find((t) => t.id === id)!, board_order: order }),
+    );
+    vi.mocked(db.updateTodoStatusAndOrder).mockImplementation((id, status, order) =>
+      Promise.resolve({
+        ...lane.find((t) => t.id === id)!,
+        status,
+        done: true,
+        board_order: order,
+        recurrence: null,
+        followUp,
+      }),
+    );
+
+    const cards = container.querySelectorAll<HTMLElement>(".kanban-card");
+    const titles = Array.from(cards).map((c) => c.querySelector(".kanban-card-title")?.textContent);
+    const serie = cards[titles.indexOf("Serie")];
+    const target = cards[titles.indexOf("Fertig B")];
+    stubRect(target);
+    const dataTransfer = makeDataTransfer();
+    fireDrag("dragstart", serie, dataTransfer);
+    fireDrag("dragover", target, dataTransfer, 10);
+    fireDrag("drop", target, dataTransfer, 10);
+
+    expect(await screen.findByText("Serie naechste Woche")).toBeInTheDocument();
+    expect(db.updateTodoStatusAndOrder).toHaveBeenCalledWith(1, "done", expect.any(Number));
+    expect(db.updateTodoBoardOrder).toHaveBeenCalled();
+    // Die erledigte Karte traegt kein Wiederholungs-Symbol mehr, nur die neue.
+    expect(screen.getAllByRole("img", { name: "Wiederholt sich wöchentlich" })).toHaveLength(1);
   });
 
   it("keeps a half-written rebalance on screen and reports the failure", async () => {
@@ -1871,5 +1965,110 @@ describe("Tag-Filter", () => {
       );
       expect(options).toContain("frontend");
     });
+  });
+});
+
+describe("Suche und Tastenkuerzel", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    handlers.clear();
+    insideTauri = true;
+    localStorage.clear();
+  });
+
+  const todos = [
+    makeTodo({ id: 1, title: "Login hakt", tags: ["bug"] }),
+    makeTodo({ id: 2, title: "Rechnung", description: "Belege aus dem Ordner" }),
+    makeTodo({ id: 3, title: "Backend-Job" }),
+  ];
+
+  async function renderLoaded() {
+    vi.mocked(db.listTodos).mockResolvedValue(todos);
+    render(<App />);
+    await screen.findByText("Login hakt");
+  }
+
+  it("findet in der Liste ueber Beschreibung und Tags", async () => {
+    await renderLoaded();
+    const search = screen.getByLabelText("Suche");
+
+    fireEvent.change(search, { target: { value: "belege" } });
+    expect(screen.getByText("Rechnung")).toBeInTheDocument();
+    expect(screen.queryByText("Login hakt")).not.toBeInTheDocument();
+
+    fireEvent.change(search, { target: { value: "BUG" } });
+    expect(screen.getByText("Login hakt")).toBeInTheDocument();
+    expect(screen.queryByText("Rechnung")).not.toBeInTheDocument();
+  });
+
+  it("teilt den Suchtext mit dem Brett", async () => {
+    await renderLoaded();
+    fireEvent.change(screen.getByLabelText("Suche"), { target: { value: "belege" } });
+    fireEvent.click(screen.getByRole("button", { name: /Zur Ansicht Brett wechseln/i }));
+
+    const board = document.querySelector(".kanban-wrapper") as HTMLElement;
+    expect(within(board).getByText("Rechnung")).toBeInTheDocument();
+    expect(within(board).queryByText("Backend-Job")).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Suche")).toHaveValue("belege");
+  });
+
+  it("wechselt mit 1, 2 und 3 die Ansicht", async () => {
+    await renderLoaded();
+    fireEvent.keyDown(document.body, { key: "2" });
+    expect(document.querySelector(".kanban-wrapper")).not.toBeNull();
+    fireEvent.keyDown(document.body, { key: "3" });
+    expect(screen.getByText("Zeitansicht")).toBeInTheDocument();
+    fireEvent.keyDown(document.body, { key: "1" });
+    expect(document.querySelector(".todo-list")).not.toBeNull();
+  });
+
+  it("nennt das Kuerzel im Tooltip der Ansicht-Knoepfe", async () => {
+    await renderLoaded();
+    expect(screen.getByRole("button", { name: /Zur Ansicht Brett wechseln/i })).toHaveAttribute(
+      "title",
+      "Brett (2)"
+    );
+  });
+
+  it("setzt mit / und Strg+F den Fokus ins Suchfeld", async () => {
+    await renderLoaded();
+    fireEvent.keyDown(document.body, { key: "/" });
+    expect(screen.getByLabelText("Suche")).toHaveFocus();
+
+    fireEvent.keyDown(screen.getByLabelText("Suche"), { key: "Escape" });
+    expect(screen.getByLabelText("Suche")).not.toHaveFocus();
+
+    fireEvent.keyDown(document.body, { key: "f", ctrlKey: true });
+    expect(screen.getByLabelText("Suche")).toHaveFocus();
+  });
+
+  it("springt mit N aus der Zeit-Ansicht ins Eingabefeld der Liste", async () => {
+    await renderLoaded();
+    fireEvent.keyDown(document.body, { key: "3" });
+    fireEvent.keyDown(document.body, { key: "n" });
+    await waitFor(() => expect(screen.getByPlaceholderText("Was steht an?")).toHaveFocus());
+    expect(document.querySelector(".todo-list")).not.toBeNull();
+  });
+
+  it("tippt das Kuerzel nicht, solange ein Feld den Fokus hat", async () => {
+    await renderLoaded();
+    const input = screen.getByPlaceholderText("Was steht an?");
+    input.focus();
+    fireEvent.keyDown(input, { key: "2" });
+    expect(document.querySelector(".kanban-wrapper")).toBeNull();
+  });
+
+  it("zeigt mit ? die Uebersicht und schweigt, solange sie offen ist", async () => {
+    await renderLoaded();
+    fireEvent.keyDown(document.body, { key: "?" });
+    const dialog = screen.getByRole("heading", { name: "Tastenkürzel" }).closest(".changelog-modal") as HTMLElement;
+    expect(within(dialog).getByText("Strg+Shift+L")).toBeInTheDocument();
+    expect(within(dialog).getByText("Ansicht Brett")).toBeInTheDocument();
+
+    fireEvent.keyDown(document.body, { key: "2" });
+    expect(document.querySelector(".kanban-wrapper")).toBeNull();
+
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByRole("heading", { name: "Tastenkürzel" })).not.toBeInTheDocument();
   });
 });

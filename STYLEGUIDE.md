@@ -212,6 +212,23 @@ steht er als `TypeBadge`, nicht als Auswahlfeld.
 | `value` | `TodoType` | Gewählter Typ. |
 | `onValueChange` | `(t: TodoType) => void` | Neuer Typ. |
 
+### `RecurrenceSelect`
+
+Auswahlfeld für die Wiederholung im Detailfenster: „Einmalig" plus die fünf
+festen Werte aus `RECURRENCES`. Dieselbe Pille wie `TypeSelect` (`.type-select`),
+dazu `.recurrence-select` als eigener Griff.
+
+| Prop | Typ | Bedeutung |
+|---|---|---|
+| `value` | `Recurrence \| null` | Gewählte Wiederholung, `null` heißt einmalig. |
+| `onValueChange` | `(r: Recurrence \| null) => void` | Neue Wiederholung. |
+
+### `RecurrenceMark`
+
+Das Wiederholungs-Symbol (`RepeatIcon`) in Listenzeile und Brettkarte, gleich
+hinter der Fälligkeit. Kein Knopf, trägt aber Information: `role="img"`,
+`aria-label` und `title` lauten „Wiederholt sich wöchentlich" usw.
+
 ### `TypeFilterBar`
 
 Segmentleiste **Alle · Bug · Task · Story** zum Filtern nach Aufgabentyp, gebaut
@@ -234,6 +251,19 @@ Fälligkeits-Abzeichen. Der bereits formatierte Text kommt als `children` herein
 | `variant` | `"list" \| "kanban"` | Größe je nach Umgebung. |
 | `overdue` | `boolean` | Termin verstrichen, Aufgabe offen. |
 | `today` | `boolean` | Termin ist heute, Aufgabe offen. |
+
+### `ChecklistBadge`
+
+Fortschritt der Checkliste in der Beschreibung, etwa „2/5", in Listenzeile und
+Brett-Karte. Rechnet selbst über `checklistProgress` aus `src/markdown.ts` und
+rendert nichts, wenn die Beschreibung keine Checkboxen hat. Fläche
+`--surface-muted`, vollständig erledigt `--success`; `role="img"` mit
+`aria-label` „2 von 5 Punkten erledigt".
+
+| Prop | Typ | Bedeutung |
+|---|---|---|
+| `description` | `string` | Die Beschreibung als Markdown-Quelltext. |
+| `variant` | `"list" \| "kanban"` | Größe je nach Umgebung. |
 
 ### `CategoryBadge`
 
@@ -376,6 +406,7 @@ Modell geschrieben, und was der Parser nicht kennt, bleibt sichtbarer Text.
 |---|---|---|
 | `text` | `string` | Der Quelltext. Leer heißt: nichts rendern; den Leerzustand zeigt der Aufrufer. |
 | `className` | `string` | Ergänzt die Klasse `.markdown`. |
+| `onToggleTask` | `(index: number) => void` | Optional. Macht die Haken einer Checkliste zu `<button role="checkbox">` (Name: Text des Punktes) und meldet den Index in Lesereihenfolge — passend zu `toggleChecklistItem`. Der Klick geht nicht an die Fläche dahinter. Ohne die Prop bleiben die Haken reine Anzeige (`role="img"`). |
 
 Unterstützt sind Überschriften (drei Ebenen, gerendert als `h3`–`h5`, weil im
 Fenster schon eine `h2` steht), Absätze mit Zeilenumbruch, Aufzählung,
@@ -388,7 +419,8 @@ Rendern den Stack wirft; was der Deckel abschneidet, bleibt als Text stehen.
 
 Die Regeln in `App.css` greifen unter `.markdown` auf Elementnamen zu; der
 Baustein erfindet nur zwei Klassen, `.markdown-tasks` und `.markdown-check` für
-die Checkliste, deren Haken den Aufzählungspunkt ersetzt.
+die Checkliste, deren Haken den Aufzählungspunkt ersetzt. Der anklickbare Haken
+bleibt sichtbar 16 px groß; seine Klickfläche wächst über `::before` auf 32 px.
 
 ```tsx
 <Markdown text={description} />
@@ -398,7 +430,7 @@ die Checkliste, deren Haken den Aufzählungspunkt ersetzt.
 
 `CheckIcon`, `CloseIcon`, `PencilIcon`, `TrashIcon`, `TagIcon`, `PlusIcon`,
 `ChevronLeftIcon`, `LaneWaitingIcon`, `LaneTodoIcon`, `LaneProgressIcon`, `LaneDoneIcon`,
-`ListViewIcon`, `BoardViewIcon`, `NoteIcon`, `ChartIcon`. Alle nehmen `size` und
+`ListViewIcon`, `BoardViewIcon`, `NoteIcon`, `ChartIcon`, `ReviewIcon`, `RepeatIcon`. Alle nehmen `size` und
 die üblichen SVG-Props.
 Ein neues Icon entsteht hier und nirgends sonst: strichbasiert, `currentColor`,
 Raster 14/16/18 px, Strichstärke 1,6–2 px.
@@ -456,6 +488,12 @@ Viertelstunden). Ihre Regeln:
   auf die Grundfläche.
 - Die Kategoriefarbe kommt als Inline-Style aus den Daten, wie `category_color`
   sonst auch.
+- Jede Zeile der Blockliste trägt ein Auswahlfeld „Aufgabe für …"
+  (`.category-select.time-todo-select`): die Pille der übrigen Auswahlfelder,
+  aber in normaler Schreibung und auf 220 px begrenzt, weil Aufgabentitel lang
+  sind. Es ist bewusst kein Baustein — es hat genau einen Aufrufort. Ohne Notiz
+  steht der Aufgabentitel als Platzhalter im Notizfeld und als
+  `.time-note-label` im Raster; geschrieben wird er nicht.
 - Eine Zelle ist 30 px hoch und damit auf Klickflächengröße; ihr `aria-label` ist
   „08:15, Projekt Alpha" bzw. „08:15, frei".
 - Fachlogik gehört nach `src/timeSlots.ts` (rein, ohne React), Persistenz nach
@@ -477,6 +515,11 @@ Viertelstunden). Ihre Regeln:
   Gezählt wird wie in der Kopfzeile **nur Arbeitszeit**, und der Prozentwert
   steht mit einer Nachkommastelle und deutschem Komma („48,4 %"). Die Woche folgt
   der Ansicht dahinter, der Monat hat eine eigene Navigation.
+- Der **Rückblick** liegt in `src/ReviewModal.tsx` und öffnet über den Knopf
+  „Rückblick der Woche" (`ReviewIcon`) direkt neben der Auswertung, ebenfalls als
+  `Modal variant="stats"`. Er benutzt deren Rahmen (`.time-stats`,
+  `.time-stats-section`, Tageskopf mit `.time-stats-total` für die Arbeitszeit)
+  und darunter je Tag `.review-list` mit Titel, `CategoryBadge` und `TypeBadge`.
 
 ### Bewusst nicht extrahiert
 

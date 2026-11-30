@@ -5,6 +5,7 @@ import { installDebugInterceptor } from "./debug";
 import { migrateLocalStorage } from "./migrateLocalStorage";
 import { purgeDeletedBefore } from "./db";
 import { cutoffFor } from "./trashRetention";
+import { runDailyBackup } from "./backupDb";
 
 // Vor allem anderen: das Debug-Panel soll auch die Ausgaben zeigen, die noch
 // vor dem ersten Render anfallen -- die Migration und der asynchrone Aufbau der
@@ -58,6 +59,15 @@ migrateLocalStorage()
     } catch (error) {
       console.error("purging the trash failed", error);
     }
+    return migrationError;
+  })
+  .then((migrationError) => {
+    // Die Tagessicherung laeuft nebenher und wird bewusst nicht abgewartet:
+    // der Start darf weder an ihr haengen noch an ihr scheitern. Erst nach
+    // der Migration, weil Rust den Pool braucht, den `getDb` geoeffnet hat.
+    runDailyBackup().catch((error) => {
+      console.error("daily backup failed", error);
+    });
     return migrationError;
   })
   .then(start);

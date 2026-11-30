@@ -158,10 +158,15 @@ export async function migrateLocalStorage(): Promise<void> {
     // Spalte faenden alle Karten beim ersten Start in Tauri wieder auf der
     // Vorgabe 0 zusammen.
     const boardOrder = typeof todo.board_order === "number" ? todo.board_order : 0;
+    // Nur fuer Erledigtes und nur, wenn der Browser ihn kennt -- ein Zeitpunkt an
+    // einer offenen Aufgabe widerspraeche nextCompletedAt, und raten (etwa mit
+    // created_at) wuerde den Rueckblick verfaelschen.
+    const completedAt =
+      status === "done" && typeof todo.completed_at === "string" ? todo.completed_at : null;
 
     await db.execute(
-      `INSERT OR IGNORE INTO todos (id, title, description, done, status, type, created_at, due_date, category_id, board_order)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+      `INSERT OR IGNORE INTO todos (id, title, description, done, status, type, created_at, due_date, category_id, board_order, completed_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
       [
         todo.id,
         todo.title,
@@ -173,6 +178,7 @@ export async function migrateLocalStorage(): Promise<void> {
         dueDate,
         categoryId,
         boardOrder,
+        completedAt,
       ]
     );
 
@@ -193,10 +199,13 @@ export async function migrateLocalStorage(): Promise<void> {
     const categoryId = resolveCategory(slot.category_id);
     if (categoryId === null) continue; // Kategorie existiert nicht (mehr) -> Slot ueberspringen.
     const note = typeof slot.note === "string" ? slot.note : "";
+    // Slots aus der Zeit vor Migration 18 kennen keine Aufgabe. Die Id wird
+    // unveraendert uebernommen: die Todos oben behalten ihre localStorage-Id.
+    const todoId = typeof slot.todo_id === "number" ? slot.todo_id : null;
 
     await db.execute(
-      "INSERT OR IGNORE INTO time_slots (date, slot, category_id, note) VALUES ($1, $2, $3, $4)",
-      [slot.date, slot.slot, categoryId, note]
+      "INSERT OR IGNORE INTO time_slots (date, slot, category_id, note, todo_id) VALUES ($1, $2, $3, $4, $5)",
+      [slot.date, slot.slot, categoryId, note, todoId]
     );
   }
 

@@ -22,11 +22,13 @@ const makeTodo = (id: number, title: string) => ({
   type: "task" as const,
   tags: [],
   created_at: "2026-01-01T00:00:00Z",
+  completed_at: null,
   due_date: null,
   category_id: null,
   category_name: null,
   category_color: null,
   board_order: 0,
+  recurrence: null,
 });
 
 describe("TrashModal", () => {

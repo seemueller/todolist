@@ -32,6 +32,200 @@ export function toTodoType(value: string | null | undefined): TodoType {
   return value === "bug" || value === "story" ? value : "task";
 }
 
+/**
+ * Wie oft sich eine Aufgabe wiederholt. Fuenf feste Werte, kein freies
+ * Intervall; `null` am Todo heisst "einmalig". Was beim Erledigen passiert,
+ * steht bei `nextDueDate` und in storeTypes.ts.
+ */
+export type Recurrence = "daily" | "weekdays" | "weekly" | "monthly" | "yearly";
+
+/** Die Wiederholungen in der Reihenfolge, in der die Oberflaeche sie anbietet. */
+export const RECURRENCES: Recurrence[] = ["daily", "weekdays", "weekly", "monthly", "yearly"];
+
+/** Beschriftungen fuer die Auswahl im Detailfenster. */
+export const RECURRENCE_LABELS: Record<Recurrence, string> = {
+  daily: "Täglich",
+  weekdays: "Werktags",
+  weekly: "Wöchentlich",
+  monthly: "Monatlich",
+  yearly: "Jährlich",
+};
+
+/**
+ * Liest einen gespeicherten Wert als Wiederholung. Anders als `toTodoType`
+ * faellt Unbekanntes nicht auf eine Vorgabe, sondern auf `null` (einmalig):
+ * eine erfundene Wiederholung wuerde beim Erledigen Aufgaben erzeugen, die
+ * niemand bestellt hat. Trifft auch Eintraege aus der Zeit vor der Spalte.
+ */
+export function toRecurrence(value: unknown): Recurrence | null {
+  return typeof value === "string" && (RECURRENCES as string[]).includes(value)
+    ? (value as Recurrence)
+    : null;
+}
+
+interface CivilDate {
+  y: number;
+  m: number;
+  d: number;
+}
+
+function isLeapYear(y: number): boolean {
+  return (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0;
+}
+
+/** Tage im Monat `m` (1-12). Ganzzahlig statt ueber Date.UTC, das die Jahre
+ *  0-99 als 1900-1999 liest. */
+function daysInMonth(y: number, m: number): number {
+  if (m === 2) return isLeapYear(y) ? 29 : 28;
+  return m === 4 || m === 6 || m === 9 || m === 11 ? 30 : 31;
+}
+
+/** "2026-11-30" streng gelesen: falsches Format oder ein 30. Februar ist `null`. */
+function parseDateKey(key: string): CivilDate | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(key);
+  if (!match) return null;
+  const [y, m, d] = [Number(match[1]), Number(match[2]), Number(match[3])];
+  if (m < 1 || m > 12 || d < 1 || d > daysInMonth(y, m)) return null;
+  return { y, m, d };
+}
+
+function formatDateKey({ y, m, d }: CivilDate): string {
+  return `${String(y).padStart(4, "0")}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+}
+
+/** Tage seit 1970-01-01 (Howard Hinnant, `days_from_civil`) -- dieselbe
+ *  Ganzzahl-Rechnung wie in src-tauri/src/recurrence.rs. */
+function daysFromCivil({ y, m, d }: CivilDate): number {
+  const yy = m <= 2 ? y - 1 : y;
+  const era = Math.floor(yy / 400);
+  const yoe = yy - era * 400;
+  const mp = (m + 9) % 12;
+  const doy = Math.floor((153 * mp + 2) / 5) + d - 1;
+  const doe = yoe * 365 + Math.floor(yoe / 4) - Math.floor(yoe / 100) + doy;
+  return era * 146097 + doe - 719468;
+}
+
+function civilFromDays(days: number): CivilDate {
+  const z = days + 719468;
+  const era = Math.floor(z / 146097);
+  const doe = z - era * 146097;
+  const yoe = Math.floor((doe - Math.floor(doe / 1460) + Math.floor(doe / 36524) - Math.floor(doe / 146096)) / 365);
+  const doy = doe - (365 * yoe + Math.floor(yoe / 4) - Math.floor(yoe / 100));
+  const mp = Math.floor((5 * doy + 2) / 153);
+  const d = doy - Math.floor((153 * mp + 2) / 5) + 1;
+  const m = mp < 10 ? mp + 3 : mp - 9;
+  return { y: yoe + era * 400 + (m <= 2 ? 1 : 0), m, d };
+}
+
+function addCivilDays(date: CivilDate, days: number): CivilDate {
+  return civilFromDays(daysFromCivil(date) + days);
+}
+
+/** 0 = Sonntag ... 6 = Samstag, wie `Date.getDay` -- der 1.1.1970 war ein Donnerstag. */
+function weekdayOf(date: CivilDate): number {
+  return (((daysFromCivil(date) + 4) % 7) + 7) % 7;
+}
+
+/** Monate weiter; der Tag ist der Ankertag, geklemmt auf den Zielmonat. */
+function addCivilMonths(date: CivilDate, months: number, anchor: number): CivilDate {
+  const index = date.y * 12 + (date.m - 1) + months;
+  const y = Math.floor(index / 12);
+  const m = index - y * 12 + 1;
+  return { y, m, d: Math.min(anchor, daysInMonth(y, m)) };
+}
+
+function stepRecurrence(date: CivilDate, recurrence: Recurrence, anchor: number): CivilDate {
+  switch (recurrence) {
+    case "daily":
+      return addCivilDays(date, 1);
+    case "weekdays": {
+      let next = addCivilDays(date, 1);
+      while (weekdayOf(next) === 0 || weekdayOf(next) === 6) next = addCivilDays(next, 1);
+      return next;
+    }
+    case "weekly":
+      return addCivilDays(date, 7);
+    case "monthly":
+      return addCivilMonths(date, 1, anchor);
+    case "yearly":
+      return addCivilMonths(date, 12, anchor);
+  }
+}
+
+/**
+ * Liest einen gespeicherten Ankertag: eine ganze Zahl 1-31, sonst `null`
+ * (Altbestand ohne Spalte, kaputter Wert). `null` heisst beim Rechnen: der
+ * Tag der aktuellen Faelligkeit.
+ */
+export function toRecurrenceAnchor(value: unknown): number | null {
+  return typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= 31
+    ? value
+    : null;
+}
+
+/** Der Ankertag zu einer Faelligkeit: ihr Tag im Monat, `null` ohne (gueltige) Faelligkeit. */
+export function anchorOf(due: string | null): number | null {
+  return due === null ? null : parseDateKey(due)?.d ?? null;
+}
+
+/**
+ * Der Ankertag nach einer Aenderung -- die eine Regel, wann er neu gesetzt
+ * wird: wenn eine Wiederholung gesetzt wird und wenn sich die Faelligkeit
+ * einer (danach) wiederkehrenden Aufgabe aendert, jeweils auf den Tag der
+ * Faelligkeit; wird die Wiederholung geleert, ist er `null`. `undefined`
+ * heisst: bleibt, wie er ist. Gespiegelt im SQL-Store (`updateTodoFields`)
+ * und im MCP-Store (`update_todo_reporting`).
+ */
+export function nextRecurrenceAnchor(
+  before: { due_date: string | null; recurrence: Recurrence | null },
+  patch: { dueDate?: string | null; recurrence?: Recurrence | null }
+): number | null | undefined {
+  if (patch.recurrence === null) return null;
+  const recurring = patch.recurrence !== undefined ? patch.recurrence : before.recurrence;
+  if (recurring === null) return undefined;
+  if (patch.recurrence === undefined && patch.dueDate === undefined) return undefined;
+  return anchorOf(patch.dueDate !== undefined ? patch.dueDate : before.due_date);
+}
+
+/** Obergrenze fuer das Weiterschalten -- ein taeglicher Termin aus dem Jahr
+ *  1900 laeuft sonst lange, ein kaputter Wert nie ins Ziel. */
+const MAX_RECURRENCE_STEPS = 100_000;
+
+/**
+ * Die Faelligkeit der Folgeaufgabe, wenn eine wiederkehrende Aufgabe erledigt
+ * wird. Die eine Regel dafuer; `recurrence::next_due_date` in Rust (MCP und der
+ * Tauri-Command `complete_todo`) prueft sich gegen dieselbe Tabelle
+ * `src-tauri/src/recurrence_cases.json`.
+ *
+ * Vom bisherigen Termin aus wird mindestens einmal um ein Intervall
+ * weitergeschaltet und dann so lange, bis der Termin nicht mehr vor `today`
+ * liegt -- verpasste Termine werden nicht nachgeholt. Ohne bisherigen Termin
+ * zaehlt `today`. `monthly` und `yearly` landen auf dem Ankertag, geklemmt auf
+ * den Zielmonat (31.01. -> 28.02. -> 31.03.; 29.02.2028 -> 28.02.2029 -> ...
+ * -> 29.02.2032). Ohne gueltigen Anker gilt der Tag des bisherigen Termins.
+ * `null`, wenn ein Datum kaputt oder die Wiederholung unbekannt ist -- dann
+ * entsteht keine Folgeaufgabe, und die erledigte verliert ihre Wiederholung.
+ */
+export function nextDueDate(
+  due: string | null,
+  recurrence: string,
+  today: string,
+  anchor: number | null = null
+): string | null {
+  const rule = toRecurrence(recurrence);
+  const now = parseDateKey(today);
+  const start = due === null ? now : parseDateKey(due);
+  if (rule === null || now === null || start === null) return null;
+  const day = toRecurrenceAnchor(anchor) ?? start.d;
+  const todayKey = formatDateKey(now);
+  let next = stepRecurrence(start, rule, day);
+  for (let i = 0; formatDateKey(next) < todayKey; i++) {
+    if (i >= MAX_RECURRENCE_STEPS) return null;
+    next = stepRecurrence(next, rule, day);
+  }
+  return formatDateKey(next);
+}
+
 export interface Todo {
   id: number;
   title: string;
@@ -44,6 +238,10 @@ export interface Todo {
    *  Leeres Array heisst "keine Tags". */
   tags: string[];
   created_at: string;
+  /** Wann die Aufgabe erledigt wurde, UTC-ISO wie `created_at`. `null` heisst
+   *  offen -- oder erledigt, bevor es diese Spalte gab (Zeitpunkt unbekannt).
+   *  Gepflegt ueber `nextCompletedAt`, nie von Hand. */
+  completed_at: string | null;
   due_date: string | null;
   category_id: number | null;
   category_name: string | null;
@@ -52,6 +250,9 @@ export interface Todo {
    *  0 heisst "noch nie gezogen" -- alle unberuehrten Karten teilen sich den
    *  Wert und sortieren sich untereinander nach der Faelligkeitsregel. */
   board_order: number;
+  /** Wie oft sich die Aufgabe wiederholt; `null` heisst einmalig. Setzt eine
+   *  Faelligkeit voraus (Oberflaeche und MCP-Grenze sorgen dafuer). */
+  recurrence: Recurrence | null;
 }
 
 export interface TodoRow {
@@ -75,6 +276,62 @@ export interface TodoRow {
    *  `parseTags` nimmt alle drei. */
   tags?: string | string[];
   board_order?: number;
+  /** Optional, weil der localStorage-Speicher Eintraege aus der Zeit vor
+   *  dieser Spalte liefert; `fromRow` setzt dann `null`. */
+  completed_at?: string | null;
+  /** Optional, weil der localStorage-Speicher Eintraege aus der Zeit vor
+   *  dieser Spalte liefert; `toRecurrence` setzt dann `null`. */
+  recurrence?: string | null;
+}
+
+/**
+ * Der neue Wert von `completed_at`, wenn eine Aufgabe in `next` wechselt.
+ *
+ * - nicht erledigt -> erledigt: `now`
+ * - erledigt -> erledigt: unveraendert -- ein erneutes Setzen verschiebt den
+ *   Zeitpunkt nicht, und eine vor der Spalte erledigte Aufgabe (`null`) bekommt
+ *   keinen geratenen
+ * - alles -> nicht erledigt: `null` (wieder geoeffnet)
+ *
+ * `now` kommt vom Aufrufer (UTC-ISO wie `created_at`), damit die Regel ohne Uhr
+ * testbar bleibt. Dieselbe Regel steht als SQL in
+ * `src-tauri/src/completed_at.sql`; beide pruefen sich gegen
+ * `src-tauri/src/completed_cases.json`.
+ */
+export function nextCompletedAt(
+  before: { status: TodoStatus; completed_at: string | null },
+  next: TodoStatus,
+  now: string
+): string | null {
+  if (next !== "done") return null;
+  return before.status === "done" ? before.completed_at : now;
+}
+
+function pad2(value: number): string {
+  return String(value).padStart(2, "0");
+}
+
+/**
+ * Der lokale Kalendertag ("2026-11-30") eines `completed_at`. Lokal und nicht
+ * UTC: eine um 23:30 abgehakte Aufgabe gehoert zu diesem Tag. Dieselbe
+ * Auslegung wie `date(completed_at, 'localtime')` im MCP-Filter. `null` fuer
+ * `null` und fuer einen Wert, der sich nicht als Zeitpunkt lesen laesst.
+ */
+export function completedDayKey(completedAt: string | null): string | null {
+  if (!completedAt) return null;
+  const date = new Date(completedAt);
+  if (Number.isNaN(date.getTime())) return null;
+  return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}`;
+}
+
+/** "30.11.2026, 14:05" in lokaler Zeit; `null`, wenn kein Zeitpunkt da ist. */
+export function formatCompletedAt(completedAt: string | null): string | null {
+  if (!completedAt) return null;
+  const date = new Date(completedAt);
+  if (Number.isNaN(date.getTime())) return null;
+  return `${pad2(date.getDate())}.${pad2(date.getMonth() + 1)}.${date.getFullYear()}, ${pad2(
+    date.getHours()
+  )}:${pad2(date.getMinutes())}`;
 }
 
 export function fromRow(row: TodoRow): Todo {
@@ -88,11 +345,13 @@ export function fromRow(row: TodoRow): Todo {
     type: toTodoType(row.type),
     tags: parseTags(row.tags),
     created_at: row.created_at,
+    completed_at: row.completed_at ?? null,
     due_date: row.due_date,
     category_id: row.category_id,
     category_name: row.category_name,
     category_color: row.category_color,
     board_order: row.board_order ?? 0,
+    recurrence: toRecurrence(row.recurrence),
   };
 }
 
@@ -384,4 +643,55 @@ export function sortBoardTodos(todos: Todo[]): Todo[] {
     }
     return b.created_at.localeCompare(a.created_at);
   });
+}
+
+/**
+ * Die Suche von Liste und Brett: trifft, wenn die Anfrage als Ganzes in Titel,
+ * Beschreibung oder einem Tag vorkommt -- Teilstring, ohne Ruecksicht auf
+ * Gross- und Kleinschreibung, Leerraum an den Raendern zaehlt nicht. Eine
+ * leere Anfrage trifft alles.
+ *
+ * Bewusst keine Zerlegung in Woerter: "Task A" traefe sonst jede Aufgabe mit
+ * "Task" im Titel, weil das einzelne "a" ueberall steckt. Kein eigenes `#tag`:
+ * dafuer gibt es den Tag-Filter. Begruendung in
+ * docs/superpowers/specs/2026-11-30-suche-tastenkuerzel-design.md.
+ */
+export function matchesSearch(
+  todo: Pick<Todo, "title" | "description" | "tags">,
+  query: string
+): boolean {
+  const needle = query.trim().toLocaleLowerCase();
+  if (needle === "") return true;
+  return [todo.title, todo.description, ...todo.tags].some((field) =>
+    field.toLocaleLowerCase().includes(needle)
+  );
+}
+
+// --- Faelligkeit ---------------------------------------------------------
+//
+// Was "heute faellig" und "ueberfaellig" heisst, steht hier und nur hier: die
+// Liste, das Brett und die Erinnerung (`dueReminder.ts`) fragen dieselben
+// Funktionen. `today` ist ein Parameter, damit Tests und die Erinnerung einen
+// festen Tag hineinreichen koennen; die Vorgabe ist der lokale Kalendertag.
+
+/** Der Kalendertag von `date` in Ortszeit als `YYYY-MM-DD` -- dieselbe Form
+ *  wie `due_date`, also per Stringvergleich vergleichbar. */
+export function todayStr(date: Date = new Date()): string {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+}
+
+export function isDueToday(dueDate: string | null, today: string = todayStr()): boolean {
+  if (!dueDate) return false;
+  return dueDate === today;
+}
+
+/** Nur das Datum; ob die Aufgabe offen ist, prueft der Aufrufer. */
+export function isOverdue(dueDate: string | null, today: string = todayStr()): boolean {
+  if (!dueDate) return false;
+  return dueDate < today;
+}
+
+export function isDueUpcoming(dueDate: string | null, today: string = todayStr()): boolean {
+  if (!dueDate) return false;
+  return dueDate > today;
 }

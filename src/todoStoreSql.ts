@@ -16,17 +16,34 @@ import {
   categoryNameKey,
   canonicalCategoryName,
   normalizeTags,
+  anchorOf,
 } from "./types";
 import { invoke } from "@tauri-apps/api/core";
 import { getDb } from "./sqlClient";
-import { TodoStore, TodoFieldsPatch } from "./storeTypes";
+import { toDateKey } from "./timeSlots";
+import { TodoStore, TodoFieldsPatch, StatusResult } from "./storeTypes";
+// Die SQL-Fassung von nextCompletedAt -- dieselbe Datei liest der MCP-Store in
+// Rust, und sein Test schickt completed_cases.json durch eine echte SQLite.
+import COMPLETED_AT_TEMPLATE from "../src-tauri/src/completed_at.sql?raw";
+
+/**
+ * Der CASE-Ausdruck fuer `completed_at = ...` in einem Status-UPDATE, mit den
+ * Platzhaltern des Plugins. Im selben UPDATE und nicht als Lesen-dann-Schreiben:
+ * das waeren zwei Plugin-Aufrufe und damit keine Einheit (siehe AGENTS.md).
+ */
+export function completedAtSql(statusParam: string, nowParam: string): string {
+  return COMPLETED_AT_TEMPLATE.replace(/\/\*[\s\S]*?\*\//g, "")
+    .trim()
+    .replace(":status", statusParam)
+    .replace(":now", nowParam);
+}
 
 // Die Tags kommen als JSON-Text einer Unterabfrage, nicht ueber einen JOIN:
 // ein JOIN auf todo_tags vervielfachte die Zeilen je Tag. json_group_array
 // liefert fuer eine Aufgabe ohne Tags "[]"; fromRow parst und sortiert.
 const TODO_COLUMNS = `
   t.id, t.title, t.description, t.done, t.status, t.type, t.created_at,
-  t.due_date, t.category_id, t.board_order,
+  t.completed_at, t.due_date, t.category_id, t.board_order, t.recurrence,
   c.name AS category_name, c.color AS category_color,
   (SELECT json_group_array(tt.name) FROM todo_tags tt WHERE tt.todo_id = t.id) AS tags
 `;
@@ -96,6 +113,31 @@ function updateTodoCategory(id: number, categoryId: number | null): Promise<Todo
   return updateColumn(id, "UPDATE todos SET category_id = $1 WHERE id = $2", [categoryId]);
 }
 
+/**
+ * `nextRecurrenceAnchor` aus types.ts als Teil desselben UPDATE. Den Stand
+ * davor kennt hier nur die Datenbank -- rechts vom "=" stehen in SQLite die
+ * alten Werte, darum entscheidet ein CASE ueber die alte `recurrence` bzw.
+ * liest den Tag aus der alten `due_date`. Wer die Regel aendert, aendert sie
+ * hier, in types.ts und in `recurrence::next_recurrence_anchor`.
+ */
+function setRecurrenceAnchor(patch: TodoFieldsPatch, params: unknown[], assignments: string[]): void {
+  if (patch.recurrence === null) {
+    assignments.push("recurrence_anchor = NULL");
+  } else if (patch.recurrence !== undefined) {
+    if (patch.dueDate !== undefined) {
+      params.push(anchorOf(patch.dueDate));
+      assignments.push(`recurrence_anchor = $${params.length}`);
+    } else {
+      assignments.push("recurrence_anchor = CAST(substr(due_date, 9, 2) AS INTEGER)");
+    }
+  } else if (patch.dueDate !== undefined) {
+    params.push(anchorOf(patch.dueDate));
+    assignments.push(
+      `recurrence_anchor = CASE WHEN recurrence IS NOT NULL THEN $${params.length} ELSE recurrence_anchor END`
+    );
+  }
+}
+
 // Ein einziges UPDATE, keine Folge von Einzelanweisungen: der Pool kann
 // zwischen zwei Aufrufen die Verbindung wechseln, BEGIN und COMMIT waeren
 // also keine Transaktion (siehe AGENTS.md). Ein UPDATE ist fuer sich atomar.
@@ -113,6 +155,8 @@ async function updateTodoFields(id: number, patch: TodoFieldsPatch): Promise<Tod
   if (patch.type !== undefined) set("type", patch.type);
   if (patch.dueDate !== undefined) set("due_date", patch.dueDate);
   if (patch.categoryId !== undefined) set("category_id", patch.categoryId);
+  if (patch.recurrence !== undefined) set("recurrence", patch.recurrence);
+  setRecurrenceAnchor(patch, params, assignments);
 
   const db = await getDb();
   // Kein UPDATE ohne SET-Liste, das waere ein Syntaxfehler -- ein Patch nur
@@ -140,11 +184,46 @@ async function updateTodoFields(id: number, patch: TodoFieldsPatch): Promise<Tod
   return selectTodo(id);
 }
 
-function updateTodoStatus(id: number, status: TodoStatus): Promise<Todo> {
-  return updateColumn(id, "UPDATE todos SET status = $1, done = $2 WHERE id = $3", [
-    status,
-    status === "done" ? 1 : 0,
-  ]);
+/**
+ * Jedes Erledigen geht ueber den Tauri-Command `complete_todo`, auch ohne
+ * Wiederholung: Status setzen, `recurrence` leeren, Folgeaufgabe anlegen und
+ * Tags kopieren sind mehrere Anweisungen, und tauri-plugin-sql kennt keine
+ * Transaktion ueber mehrere Aufrufe (siehe AGENTS.md). Ein Pfad statt zweier,
+ * damit es keine Erledigt-Variante gibt, die die Folgeaufgabe vergisst.
+ *
+ * `completed_at` setzt der Command nach derselben Regel (`completed_at.sql`),
+ * der Zeitpunkt kommt dort aus SQLite.
+ *
+ * `order` null laesst den Platz der Karte stehen. "Heute" kommt von hier, aus
+ * der lokalen Uhr des Fensters -- dieselbe, nach der die Liste "heute faellig"
+ * entscheidet.
+ */
+async function completeTodo(id: number, order: number | null): Promise<StatusResult> {
+  let followUpId: number | null;
+  try {
+    followUpId = await invoke<number | null>("complete_todo", {
+      id,
+      boardOrder: order,
+      today: toDateKey(new Date()),
+    });
+  } catch (e) {
+    // invoke lehnt mit dem nackten String ab ("Todo <id> not found").
+    throw new Error(String(e));
+  }
+  const todo = await selectTodo(id);
+  if (followUpId === null || followUpId === undefined) return todo;
+  return { ...todo, followUp: await selectTodo(followUpId) };
+}
+
+// Nicht erledigt: ein UPDATE ueber das Plugin, `completed_at` nach der Regel
+// (leert ihn). "done" geht ueber completeTodo.
+function updateTodoStatus(id: number, status: TodoStatus): Promise<StatusResult> {
+  if (status === "done") return completeTodo(id, null);
+  return updateColumn(
+    id,
+    `UPDATE todos SET status = $1, done = $2, completed_at = ${completedAtSql("$1", "$3")} WHERE id = $4`,
+    [status, 0, new Date().toISOString()]
+  );
 }
 
 function updateTodoBoardOrder(id: number, order: number): Promise<Todo> {
@@ -158,15 +237,16 @@ function updateTodoStatusAndOrder(
   id: number,
   status: TodoStatus,
   order: number
-): Promise<Todo> {
+): Promise<StatusResult> {
+  if (status === "done") return completeTodo(id, order);
   return updateColumn(
     id,
-    "UPDATE todos SET status = $1, done = $2, board_order = $3 WHERE id = $4",
-    [status, status === "done" ? 1 : 0, order]
+    `UPDATE todos SET status = $1, done = $2, board_order = $3, completed_at = ${completedAtSql("$1", "$4")} WHERE id = $5`,
+    [status, 0, order, new Date().toISOString()]
   );
 }
 
-function toggleTodoDone(id: number, done: boolean): Promise<Todo> {
+function toggleTodoDone(id: number, done: boolean): Promise<StatusResult> {
   return updateTodoStatus(id, done ? "done" : "todo");
 }
 

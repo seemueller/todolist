@@ -3,9 +3,11 @@ import { CSV_BOM, CSV_HEADER, buildCsv, csvFileName } from "./timeCsv";
 import type { DaySlot } from "./timeSlots";
 import type { TimeKind } from "./types";
 
-function slot(s: number, categoryId: number, note = ""): DaySlot {
-  return { slot: s, category_id: categoryId, note };
+function slot(s: number, categoryId: number, note = "", todoId: number | null = null): DaySlot {
+  return { slot: s, category_id: categoryId, note, todo_id: todoId };
 }
+
+const noTodo = (id: number) => `Aufgabe ${id}`;
 
 const names: Record<number, string> = { 7: "Alpha", 9: "Daily" };
 const categoryName = (id: number) => names[id] ?? "Unbekannt";
@@ -20,12 +22,12 @@ function lines(csv: string): string[] {
 
 describe("buildCsv", () => {
   it("schreibt nur die Kopfzeile, wenn nichts gebucht ist", () => {
-    const csv = buildCsv(["2026-08-31"], {}, categoryName, kindOf);
-    expect(lines(csv)).toEqual(["Datum;Von;Bis;Dauer;Minuten;Kategorie;Art;Notiz"]);
+    const csv = buildCsv(["2026-08-31"], {}, categoryName, kindOf, noTodo);
+    expect(lines(csv)).toEqual(["Datum;Von;Bis;Dauer;Minuten;Kategorie;Art;Notiz;Aufgabe"]);
   });
 
   it("beginnt mit einer BOM und endet mit einem Umbruch", () => {
-    const csv = buildCsv(["2026-08-31"], {}, categoryName, kindOf);
+    const csv = buildCsv(["2026-08-31"], {}, categoryName, kindOf, noTodo);
     expect(csv.startsWith(CSV_BOM)).toBe(true);
     expect(csv.endsWith("\r\n")).toBe(true);
   });
@@ -38,13 +40,14 @@ describe("buildCsv", () => {
         "2026-09-01": [slot(56, 7)],
       },
       categoryName,
-      kindOf
+      kindOf,
+      noTodo
     );
 
     expect(lines(csv).slice(1)).toEqual([
-      "2026-08-31;09:00;09:30;0:30;30;Alpha;extern;Refactoring",
-      "2026-08-31;11:00;11:15;0:15;15;Daily;keine;",
-      "2026-09-01;14:00;14:15;0:15;15;Alpha;extern;",
+      "2026-08-31;09:00;09:30;0:30;30;Alpha;extern;Refactoring;",
+      "2026-08-31;11:00;11:15;0:15;15;Daily;keine;;",
+      "2026-09-01;14:00;14:15;0:15;15;Alpha;extern;;",
     ]);
   });
 
@@ -53,7 +56,8 @@ describe("buildCsv", () => {
       ["2026-09-01", "2026-08-31"],
       { "2026-08-31": [slot(36, 7)], "2026-09-01": [slot(36, 9)] },
       categoryName,
-      kindOf
+      kindOf,
+      noTodo
     );
     expect(lines(csv).slice(1).map((row) => row.split(";")[0])).toEqual([
       "2026-09-01",
@@ -66,7 +70,8 @@ describe("buildCsv", () => {
       ["2026-08-31", "2026-09-01", "2026-09-02"],
       { "2026-09-01": [slot(36, 7)] },
       categoryName,
-      kindOf
+      kindOf,
+      noTodo
     );
     expect(lines(csv)).toHaveLength(2);
   });
@@ -76,10 +81,11 @@ describe("buildCsv", () => {
       ["2026-08-31"],
       { "2026-08-31": [slot(36, 7, 'Ticket 4711; Teil "A"')] },
       categoryName,
-      kindOf
+      kindOf,
+      noTodo
     );
     expect(lines(csv)[1]).toBe(
-      '2026-08-31;09:00;09:15;0:15;15;Alpha;extern;"Ticket 4711; Teil ""A"""'
+      '2026-08-31;09:00;09:15;0:15;15;Alpha;extern;"Ticket 4711; Teil ""A""";'
     );
   });
 
@@ -88,12 +94,13 @@ describe("buildCsv", () => {
       ["2026-08-31"],
       { "2026-08-31": [slot(36, 7, "=HYPERLINK(\"http://evil\")")] },
       categoryName,
-      kindOf
+      kindOf,
+      noTodo
     );
     // Fuehrendes = wuerde Excel/LibreOffice als Formel auswerten; der Apostroph
     // zwingt Text. Anfuehrungszeichen im Wert loesen zusaetzlich das Einfassen aus.
     expect(lines(csv)[1]).toBe(
-      '2026-08-31;09:00;09:15;0:15;15;Alpha;extern;"\'=HYPERLINK(""http://evil"")"'
+      '2026-08-31;09:00;09:15;0:15;15;Alpha;extern;"\'=HYPERLINK(""http://evil"")";'
     );
   });
 
@@ -109,12 +116,13 @@ describe("buildCsv", () => {
         ],
       },
       categoryName,
-      kindOf
+      kindOf,
+      noTodo
     );
     const rows = lines(csv);
-    expect(rows[1].endsWith(";'+1")).toBe(true);
-    expect(rows[2].endsWith(";'-2")).toBe(true);
-    expect(rows[3].endsWith(";'@ref")).toBe(true);
+    expect(rows[1].endsWith(";'+1;")).toBe(true);
+    expect(rows[2].endsWith(";'-2;")).toBe(true);
+    expect(rows[3].endsWith(";'@ref;")).toBe(true);
   });
 
   it("laesst eine harmlose Notiz unveraendert", () => {
@@ -122,13 +130,14 @@ describe("buildCsv", () => {
       ["2026-08-31"],
       { "2026-08-31": [slot(36, 7, "normaler Text")] },
       categoryName,
-      kindOf
+      kindOf,
+      noTodo
     );
-    expect(lines(csv)[1].endsWith(";normaler Text")).toBe(true);
+    expect(lines(csv)[1].endsWith(";normaler Text;")).toBe(true);
   });
 
   it("benennt eine geloeschte Kategorie ueber die uebergebene Funktion", () => {
-    const csv = buildCsv(["2026-08-31"], { "2026-08-31": [slot(36, 99)] }, categoryName, kindOf);
+    const csv = buildCsv(["2026-08-31"], { "2026-08-31": [slot(36, 99)] }, categoryName, kindOf, noTodo);
     expect(lines(csv)[1]).toContain("Unbekannt");
   });
 
@@ -142,6 +151,7 @@ describe("buildCsv", () => {
       "Kategorie",
       "Art",
       "Notiz",
+      "Aufgabe",
     ]);
   });
 
@@ -150,7 +160,8 @@ describe("buildCsv", () => {
       ["2026-09-16"],
       { "2026-09-16": [slot(36, 7)] },
       () => "Kunde X",
-      () => "external"
+      () => "external",
+      noTodo
     );
     expect(csv).toContain("Kunde X;extern;");
   });
@@ -160,14 +171,53 @@ describe("buildCsv", () => {
       ["2026-09-16"],
       { "2026-09-16": [slot(36, 7)] },
       () => "Pause",
-      () => "none"
+      () => "none",
+      noTodo
     );
     expect(csv).toContain("Pause;keine;");
   });
 
   it("schreibt 'intern' fuer eine geloeschte Kategorie", () => {
-    const csv = buildCsv(["2026-08-31"], { "2026-08-31": [slot(36, 99)] }, categoryName, kindOf);
+    const csv = buildCsv(["2026-08-31"], { "2026-08-31": [slot(36, 99)] }, categoryName, kindOf, noTodo);
     expect(lines(csv)[1]).toContain("Unbekannt;intern;");
+  });
+});
+
+describe("buildCsv — Spalte Aufgabe", () => {
+  it("schreibt den Titel der Aufgabe in die letzte Spalte", () => {
+    const csv = buildCsv(
+      ["2026-08-31"],
+      { "2026-08-31": [slot(36, 7, "Review", 5), slot(37, 7, "Review", 5)] },
+      categoryName,
+      kindOf,
+      (id) => (id === 5 ? "Login reparieren" : "?")
+    );
+    expect(lines(csv)[1]).toBe("2026-08-31;09:00;09:30;0:30;30;Alpha;extern;Review;Login reparieren");
+  });
+
+  it("macht aus zwei Aufgaben in derselben Kategorie zwei Zeilen", () => {
+    const csv = buildCsv(
+      ["2026-08-31"],
+      { "2026-08-31": [slot(36, 7, "", 5), slot(37, 7, "", 6)] },
+      categoryName,
+      kindOf,
+      noTodo
+    );
+    expect(lines(csv).slice(1).map((row) => row.split(";").at(-1))).toEqual([
+      "Aufgabe 5",
+      "Aufgabe 6",
+    ]);
+  });
+
+  it("entschaerft einen Aufgabentitel, der wie eine Formel beginnt", () => {
+    const csv = buildCsv(
+      ["2026-08-31"],
+      { "2026-08-31": [slot(36, 7, "", 5)] },
+      categoryName,
+      kindOf,
+      () => "=1+1"
+    );
+    expect(lines(csv)[1].endsWith(";'=1+1")).toBe(true);
   });
 });
 

@@ -1,14 +1,21 @@
 // localStorage-Backend der Zeiterfassung. Implementiert TimeStore aus storeTypes.ts;
 // die dort dokumentierten Vertraege gelten, hier stehen nur Implementierungsdetails.
 
-import { DaySlot, applyPaint, clampTarget, setBlockNote as setNoteOnBlock } from "./timeSlots";
+import {
+  DaySlot,
+  applyPaint,
+  clampTarget,
+  setBlockNote as setNoteOnBlock,
+  setBlockTodo as setTodoOnBlock,
+} from "./timeSlots";
 import { TimeSettings, DEFAULT_SETTINGS, TimeSlotRecord } from "./timeTypes";
 import { TimeStore } from "./storeTypes";
 
-const SLOTS_KEY = "todolist_timeslots";
-const SETTINGS_KEY = "todolist_time_settings";
+// Exportiert fuer backupStoreLocal.ts, siehe todoStoreLocal.ts.
+export const SLOTS_KEY = "todolist_timeslots";
+export const SETTINGS_KEY = "todolist_time_settings";
 
-function loadAll(): TimeSlotRecord[] {
+export function loadAll(): TimeSlotRecord[] {
   try {
     const raw = localStorage.getItem(SLOTS_KEY);
     if (!raw) return [];
@@ -19,7 +26,12 @@ function loadAll(): TimeSlotRecord[] {
         typeof entry?.date === "string" &&
         typeof entry?.slot === "number" &&
         typeof entry?.category_id === "number"
-    ).map((entry) => ({ ...entry, note: typeof entry.note === "string" ? entry.note : "" }));
+    ).map((entry) => ({
+      ...entry,
+      note: typeof entry.note === "string" ? entry.note : "",
+      // Eintraege aus der Zeit vor Migration 18 kennen das Feld nicht.
+      todo_id: typeof entry.todo_id === "number" ? entry.todo_id : null,
+    }));
   } catch {
     return [];
   }
@@ -32,7 +44,7 @@ function saveAll(records: TimeSlotRecord[]): void {
 function selectDay(records: TimeSlotRecord[], date: string): DaySlot[] {
   return records
     .filter((r) => r.date === date)
-    .map(({ slot, category_id, note }) => ({ slot, category_id, note }))
+    .map(({ slot, category_id, note, todo_id }) => ({ slot, category_id, note, todo_id }))
     .sort((a, b) => a.slot - b.slot);
 }
 
@@ -97,6 +109,15 @@ function setBlockNote(date: string, slot: number, note: string): Promise<DaySlot
   return Promise.resolve(replaceDay(date, setNoteOnBlock(current, slot, note)));
 }
 
+function setBlockTodo(date: string, slot: number, todoId: number | null): Promise<DaySlot[]> {
+  const current = selectDay(loadAll(), date);
+  return Promise.resolve(replaceDay(date, setTodoOnBlock(current, slot, todoId)));
+}
+
+function countTodoSlots(todoId: number): Promise<number> {
+  return Promise.resolve(loadAll().filter((record) => record.todo_id === todoId).length);
+}
+
 function clearBlock(date: string, startSlot: number, endSlot: number): Promise<DaySlot[]> {
   const indices: number[] = [];
   for (let slot = startSlot; slot < endSlot; slot++) indices.push(slot);
@@ -111,5 +132,7 @@ export const localTimeStore: TimeStore = {
   saveDay,
   paintSlots,
   setBlockNote,
+  setBlockTodo,
+  countTodoSlots,
   clearBlock,
 };

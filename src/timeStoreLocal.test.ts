@@ -34,9 +34,9 @@ describe("localTimeStore", () => {
 
   it("schreibt einen Tag und liest ihn sortiert nach Slot zurueck", async () => {
     await localTimeStore.saveDay("2026-09-03", [
-      { slot: 40, category_id: 1, note: "" },
-      { slot: 33, category_id: 1, note: "" },
-      { slot: 36, category_id: 2, note: "" },
+      { slot: 40, category_id: 1, note: "", todo_id: null },
+      { slot: 33, category_id: 1, note: "", todo_id: null },
+      { slot: 36, category_id: 2, note: "", todo_id: null },
     ]);
 
     const slots = await localTimeStore.listSlots("2026-09-03");
@@ -44,54 +44,84 @@ describe("localTimeStore", () => {
   });
 
   it("ersetzt den Tagesstand statt anzuhaengen", async () => {
-    await localTimeStore.saveDay("2026-09-03", [{ slot: 33, category_id: 1, note: "" }]);
-    await localTimeStore.saveDay("2026-09-03", [{ slot: 40, category_id: 2, note: "" }]);
+    await localTimeStore.saveDay("2026-09-03", [{ slot: 33, category_id: 1, note: "", todo_id: null }]);
+    await localTimeStore.saveDay("2026-09-03", [{ slot: 40, category_id: 2, note: "", todo_id: null }]);
 
     const slots = await localTimeStore.listSlots("2026-09-03");
-    expect(slots).toEqual([{ slot: 40, category_id: 2, note: "" }]);
+    expect(slots).toEqual([{ slot: 40, category_id: 2, note: "", todo_id: null }]);
   });
 
   it("laesst Buchungen anderer Tage beim Ersetzen unangetastet", async () => {
-    await localTimeStore.saveDay("2026-09-02", [{ slot: 10, category_id: 1, note: "" }]);
-    await localTimeStore.saveDay("2026-09-03", [{ slot: 20, category_id: 2, note: "" }]);
+    await localTimeStore.saveDay("2026-09-02", [{ slot: 10, category_id: 1, note: "", todo_id: null }]);
+    await localTimeStore.saveDay("2026-09-03", [{ slot: 20, category_id: 2, note: "", todo_id: null }]);
 
     const day1 = await localTimeStore.listSlots("2026-09-02");
-    expect(day1).toEqual([{ slot: 10, category_id: 1, note: "" }]);
+    expect(day1).toEqual([{ slot: 10, category_id: 1, note: "", todo_id: null }]);
   });
 
   it("liefert mit listRange alle Buchungen eines Zeitraums, nach Datum und Slot sortiert", async () => {
-    await localTimeStore.saveDay("2026-09-03", [{ slot: 20, category_id: 2, note: "" }]);
+    await localTimeStore.saveDay("2026-09-03", [{ slot: 20, category_id: 2, note: "", todo_id: null }]);
     await localTimeStore.saveDay("2026-09-01", [
-      { slot: 33, category_id: 1, note: "a" },
-      { slot: 32, category_id: 1, note: "a" },
+      { slot: 33, category_id: 1, note: "a", todo_id: null },
+      { slot: 32, category_id: 1, note: "a", todo_id: null },
     ]);
 
     const records = await localTimeStore.listRange("2026-09-01", "2026-09-03");
 
     expect(records).toEqual([
-      { date: "2026-09-01", slot: 32, category_id: 1, note: "a" },
-      { date: "2026-09-01", slot: 33, category_id: 1, note: "a" },
-      { date: "2026-09-03", slot: 20, category_id: 2, note: "" },
+      { date: "2026-09-01", slot: 32, category_id: 1, note: "a", todo_id: null },
+      { date: "2026-09-01", slot: 33, category_id: 1, note: "a", todo_id: null },
+      { date: "2026-09-03", slot: 20, category_id: 2, note: "", todo_id: null },
     ]);
   });
 
   it("schliesst bei listRange beide Grenztage ein und laesst alles davor und danach weg", async () => {
-    await localTimeStore.saveDay("2026-08-31", [{ slot: 32, category_id: 1, note: "" }]);
-    await localTimeStore.saveDay("2026-09-01", [{ slot: 32, category_id: 1, note: "" }]);
-    await localTimeStore.saveDay("2026-09-30", [{ slot: 32, category_id: 1, note: "" }]);
-    await localTimeStore.saveDay("2026-10-01", [{ slot: 32, category_id: 1, note: "" }]);
+    await localTimeStore.saveDay("2026-08-31", [{ slot: 32, category_id: 1, note: "", todo_id: null }]);
+    await localTimeStore.saveDay("2026-09-01", [{ slot: 32, category_id: 1, note: "", todo_id: null }]);
+    await localTimeStore.saveDay("2026-09-30", [{ slot: 32, category_id: 1, note: "", todo_id: null }]);
+    await localTimeStore.saveDay("2026-10-01", [{ slot: 32, category_id: 1, note: "", todo_id: null }]);
 
     const records = await localTimeStore.listRange("2026-09-01", "2026-09-30");
 
     expect(records.map((r) => r.date)).toEqual(["2026-09-01", "2026-09-30"]);
   });
 
+  it("liest alte Eintraege ohne Aufgabe als todo_id null", async () => {
+    localStorage.setItem(
+      "todolist_timeslots",
+      JSON.stringify([
+        { date: "2026-09-03", slot: 32, category_id: 1, note: "alt" },
+        { date: "2026-09-03", slot: 33, category_id: 1, note: "", todo_id: "kaputt" },
+      ])
+    );
+    const slots = await localTimeStore.listSlots("2026-09-03");
+    expect(slots).toEqual([
+      { slot: 32, category_id: 1, note: "alt", todo_id: null },
+      { slot: 33, category_id: 1, note: "", todo_id: null },
+    ]);
+  });
+
+  it("setzt die Aufgabe eines Blocks und zaehlt ihre Viertelstunden ueber alle Tage", async () => {
+    await localTimeStore.saveDay("2026-09-02", [{ slot: 10, category_id: 1, note: "", todo_id: 5 }]);
+    await localTimeStore.saveDay("2026-09-03", [
+      { slot: 32, category_id: 1, note: "", todo_id: null },
+      { slot: 33, category_id: 1, note: "", todo_id: null },
+      { slot: 40, category_id: 1, note: "", todo_id: null },
+    ]);
+
+    const saved = await localTimeStore.setBlockTodo("2026-09-03", 33, 5);
+
+    expect(saved.map((s) => s.todo_id)).toEqual([5, 5, null]);
+    expect(await localTimeStore.countTodoSlots(5)).toBe(3);
+    expect(await localTimeStore.countTodoSlots(6)).toBe(0);
+  });
+
   it("leert einen ganzen Block mit clearBlock", async () => {
     await localTimeStore.saveDay("2026-09-03", [
-      { slot: 32, category_id: 1, note: "" },
-      { slot: 33, category_id: 1, note: "" },
-      { slot: 34, category_id: 1, note: "" },
-      { slot: 40, category_id: 1, note: "" },
+      { slot: 32, category_id: 1, note: "", todo_id: null },
+      { slot: 33, category_id: 1, note: "", todo_id: null },
+      { slot: 34, category_id: 1, note: "", todo_id: null },
+      { slot: 40, category_id: 1, note: "", todo_id: null },
     ]);
 
     await localTimeStore.clearBlock("2026-09-03", 32, 35);

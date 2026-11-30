@@ -21,7 +21,7 @@ const categories: Category[] = [
 /** `count` Viertelstunden der Kategorie an einem Tag. */
 function seed(date: string, categoryId: number, count: number, startSlot = 32) {
   for (let index = 0; index < count; index++) {
-    records.push({ date, slot: startSlot + index, category_id: categoryId, note: "" });
+    records.push({ date, slot: startSlot + index, category_id: categoryId, note: "", todo_id: null });
   }
 }
 

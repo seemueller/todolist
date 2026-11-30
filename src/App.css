@@ -846,6 +846,35 @@ input[type='date'].date-empty::-webkit-datetime-edit {
   color: var(--ink-faint);
 }
 
+/* Fortschritt der Checkliste ("2/5"). Ziffern in Tabellenbreite, damit die
+   Breite beim Abhaken nicht springt; erledigt in --success wie der Haken. */
+.checklist-badge {
+  flex-shrink: 0;
+  padding: 5px 10px;
+  border: var(--border-thin);
+  border-radius: var(--radius-sm);
+  background: var(--surface-muted);
+  color: var(--ink);
+  font-size: 11.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.checklist-badge--kanban {
+  padding: 3px 8px;
+  font-size: 10.5px;
+}
+
+.checklist-badge--complete {
+  background: var(--success);
+}
+
+.done .checklist-badge {
+  border-color: var(--ink-ghost);
+  background: transparent;
+  color: var(--ink-faint);
+}
+
 .category-badge {
   flex-shrink: 0;
   padding: 5px 10px;
@@ -1208,6 +1237,49 @@ input[type='date'].date-empty::-webkit-datetime-edit {
   color: var(--ink);
 }
 
+/* Uebersicht der Tastenkuerzel */
+.shortcut-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+  color: var(--ink);
+}
+
+.shortcut-table td {
+  padding: 8px 0;
+  border-bottom: 1px solid var(--ink-line);
+  vertical-align: middle;
+}
+
+.shortcut-table tr:last-child td {
+  border-bottom: none;
+}
+
+.shortcut-keys {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 1%;
+  padding-right: 24px;
+  white-space: nowrap;
+}
+
+.shortcut-keys kbd {
+  padding: 2px 7px;
+  border: var(--border-thin);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  box-shadow: var(--shadow-sm);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.shortcut-or {
+  color: var(--ink-soft);
+  font-size: 12px;
+}
+
 .update-modal-body p.update-status-error {
   color: var(--accent-ink);
   word-break: break-word;
@@ -1546,6 +1618,25 @@ input[type='date'].date-empty::-webkit-datetime-edit {
   background: var(--success);
 }
 
+/* Anklickbarer Haken im Detailfenster. Sichtbar bleibt er 16 px gross, die
+   Klickflaeche waechst ueber ::before auf 32 px. */
+button.markdown-check {
+  position: relative;
+  padding: 0;
+  cursor: pointer;
+  transition: background var(--transition-fast);
+}
+
+button.markdown-check::before {
+  content: "";
+  position: absolute;
+  inset: -8px;
+}
+
+button.markdown-check:not(.checked):hover {
+  background: var(--highlight);
+}
+
 .markdown code {
   padding: 1px 5px;
   border-radius: var(--radius-sm);
@@ -1594,9 +1685,28 @@ input[type='date'].date-empty::-webkit-datetime-edit {
   color: var(--ink-faint);
 }
 
+/* Gebuchte Zeit der Aufgabe: nur zu lesen, darum Sekundaertext ohne Rahmen. */
+.todo-modal-booked {
+  margin: 0;
+  color: var(--ink-soft);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.todo-modal-booked strong {
+  color: var(--ink);
+}
+
 .todo-modal-error {
   margin: 0;
   color: var(--accent);
+  font-size: 13px;
+}
+
+/* "Erledigt am ...": nur lesbar, deshalb kein Feld, sondern eine Zeile. */
+.todo-modal-completed {
+  margin: 0;
+  color: var(--ink-soft);
   font-size: 13px;
 }
 
@@ -1648,6 +1758,14 @@ input[type='date'].date-empty::-webkit-datetime-edit {
   display: inline-flex;
   margin-left: 4px;
   color: var(--ink-ghost);
+}
+
+/* Wiederholungs-Symbol in Listenzeile und Brettkarte (RecurrenceMark). Tritt
+   zurueck wie die Notiz-Markierung; die Information traegt das aria-label. */
+.recurrence-mark {
+  display: inline-flex;
+  align-items: center;
+  color: var(--ink-soft);
 }
 
 /* Zwei Zeilen Vorschau auf der Kanban-Karte. */
@@ -1920,6 +2038,12 @@ input[type='date'].date-empty::-webkit-datetime-edit {
   align-items: center;
   gap: 8px 16px;
   flex-wrap: wrap;
+}
+
+/* Im Brett teilt sich das Suchfeld die Zeile mit den Chips; es waechst
+   nicht ueber die ganze Breite wie in der Liste. */
+.board-filter-bar .search-input {
+  flex: 0 1 260px;
 }
 
 /* Chipleiste ueber dem Brett, im Muster der .filter-row der Liste. */
@@ -2581,6 +2705,18 @@ input[type='date'].date-empty::-webkit-datetime-edit {
   font-variant-numeric: tabular-nums;
 }
 
+/* Die Aufgabe eines Blocks: dieselbe Pille wie die anderen Auswahlfelder, aber
+   Aufgabentitel stehen in normaler Schreibung, nicht in Versalien, und lange
+   Titel duerfen die Zeile nicht sprengen. */
+.time-todo-select {
+  max-width: 220px;
+  padding-top: 5px;
+  padding-bottom: 5px;
+  text-overflow: ellipsis;
+  text-transform: none;
+  letter-spacing: 0;
+}
+
 .time-note-input {
   flex: 1;
   min-width: 80px;
@@ -3001,6 +3137,136 @@ input[type='date'].date-empty::-webkit-datetime-edit {
   text-wrap: pretty;
 }
 
+/* Einstellungen ─────────────────────────────────────────────────────────────
+   Das Popup hinter dem Fusszeilen-Knopf traegt zwei Abschnitte, MCP-Server und
+   Daten. Der Koerper scrollt, weil das Panel auf 80vh begrenzt ist. */
+.settings-body {
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+}
+
+.settings-section {
+  display: flex;
+  flex-direction: column;
+}
+
+.settings-section + .settings-section {
+  border-top: var(--border-thin);
+}
+
+.settings-heading {
+  margin: 0;
+  padding: 14px 16px 0;
+  font-family: 'Archivo Black', sans-serif;
+  font-size: 13px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+/* Daten: Export und Import. Die Bestaetigung folgt .trash-confirm. */
+.data-settings {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 16px;
+}
+
+.data-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.data-btn,
+.data-confirm button {
+  min-height: 30px;
+  border: var(--border-thin);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--ink);
+  padding: 6px 13px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background var(--transition-fast);
+}
+
+.data-btn:hover:not(:disabled),
+.data-confirm button:hover:not(:disabled) {
+  background: var(--highlight);
+}
+
+.data-btn:disabled,
+.data-confirm button:disabled {
+  cursor: default;
+  color: var(--ink-faint);
+}
+
+/* Die Dateiauswahl ist unsichtbar; der Knopf "Daten importieren" oeffnet sie. */
+.data-file {
+  display: none;
+}
+
+.data-confirm {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 11px 13px;
+  border: var(--border);
+  border-radius: var(--radius-md);
+  background: var(--canvas-sunken);
+}
+
+.data-confirm p {
+  flex-basis: 100%;
+  margin: 0;
+  font-size: 13px;
+  text-wrap: pretty;
+}
+
+/* Zerstoerend: Akzentflaeche, Tinte darauf -- wie das Bug-Badge. Kein
+   Hover-Wechsel auf --accent-ink, das gehoert nur a:hover. */
+.data-confirm button.danger,
+.data-confirm button.danger:hover:not(:disabled) {
+  background: var(--accent);
+  color: var(--ink);
+}
+
+/* Erinnerung an faellige Aufgaben: eigener Abschnitt im Einstellungs-Popup.
+   Der Schalter ist der Erledigt-Knopf der Liste (`IconButton variant="checkbox"`),
+   gefuellt, solange er an ist. */
+.reminder-settings {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 16px;
+}
+
+.reminder-setting {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.reminder-setting .checkbox[aria-checked="true"] {
+  background: var(--ink);
+}
+
+.reminder-setting-label {
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.reminder-hint {
+  margin: 0;
+  font-size: 12px;
+  color: var(--ink-soft);
+  text-wrap: pretty;
+}
+
 /* Rueckgaengig-Leiste */
 .undo-bar {
   display: flex;
@@ -3222,4 +3488,35 @@ input[type='date'].date-empty::-webkit-datetime-edit {
   margin: 0;
   font-size: 12px;
   color: var(--ink-soft);
+}
+
+/* Rueckblick (ReviewModal.tsx): teilt sich Rahmen und Tageskopf mit der
+   Auswertung, darunter je Tag die erledigten Aufgaben. */
+.review-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.review-item {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.review-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.review-none {
+  margin: 0;
+  font-size: 12px;
+  color: var(--ink-faint);
 }

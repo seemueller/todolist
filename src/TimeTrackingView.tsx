@@ -11,8 +11,9 @@
 // nimmt die Buchung wieder weg. Ein Zug bleibt in der Spalte, in der er begann;
 // ueber Tagesgrenzen wird nicht gemalt. Gespeichert wird einmal beim Loslassen.
 //
-// Notizen werden ausschliesslich in der Blockliste unter dem Raster bearbeitet.
-// Fachlogik liegt in timeSlots.ts, CSV in timeCsv.ts, Persistenz in timeDb.ts.
+// Notizen und die Aufgabe eines Blocks werden ausschliesslich in der Blockliste
+// unter dem Raster bearbeitet. Fachlogik liegt in timeSlots.ts, die Anzeige von
+// Aufgaben in timeTodos.ts, CSV in timeCsv.ts, Persistenz in timeDb.ts.
 //
 // Sollzeit und Wochenend-Schalter liegen als Einstellungen im Speicher. Das Soll
 // gilt je regulaerem Arbeitstag; Samstag und Sonntag zaehlen nie mit, auch wenn sie
@@ -20,7 +21,7 @@
 
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Category, TimeKind } from "./types";
+import { Category, TimeKind, Todo } from "./types";
 import { DATA_CHANGED_EVENT } from "./events";
 import { isTauri } from "./sqlClient";
 import {
@@ -48,10 +49,13 @@ import {
   weekDays,
 } from "./timeSlots";
 import * as timeDb from "./timeDb";
+import { listDeletedTodos } from "./db";
+import { todoLabel, todoOptions } from "./timeTodos";
 import { DEFAULT_SETTINGS, type TimeSettings } from "./timeDb";
 import { buildCsv, csvFileName } from "./timeCsv";
 import { readableInk } from "./contrast";
 import { TimeStatsModal } from "./TimeStatsModal";
+import { ReviewModal } from "./ReviewModal";
 import {
   CategoryBadge,
   ChartIcon,
@@ -63,6 +67,7 @@ import {
   Modal,
   MinusIcon,
   PlusIcon,
+  ReviewIcon,
   SlidersIcon,
   TagIcon,
   TrashIcon,
@@ -70,6 +75,12 @@ import {
 
 export interface TimeTrackingViewProps {
   categories: Category[];
+  /**
+   * Die lebenden Aufgaben (offen und erledigt), aus denen ein Block seine
+   * Aufgabe waehlt und mit denen gebuchte Aufgaben benannt werden. Die des
+   * Papierkorbs laedt die Ansicht selbst nach.
+   */
+  todos: Todo[];
   /** Oeffnet den bestehenden Kategorien-Dialog aus dem Leerzustand heraus. */
   onManageCategories: () => void;
 }
@@ -88,13 +99,14 @@ function gridColumnOf(dayIndex: number, quarter: number): number {
 /** Buchungen der Woche, je Datumsschluessel. */
 type WeekSlots = Record<string, DaySlot[]>;
 
-export function TimeTrackingView({ categories, onManageCategories }: TimeTrackingViewProps) {
+export function TimeTrackingView({ categories, todos, onManageCategories }: TimeTrackingViewProps) {
   const [monday, setMonday] = useState(() => startOfWeek(toDateKey(new Date())));
   const [week, setWeek] = useState<WeekSlots>({});
   const [settings, setSettings] = useState<TimeSettings>(DEFAULT_SETTINGS);
   const [brushId, setBrushId] = useState<number | null>(null);
   const [showSettings, setShowSettings] = useState(false);
   const [showStats, setShowStats] = useState(false);
+  const [showReview, setShowReview] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [noteDraft, setNoteDraft] = useState<{
     date: string;
@@ -117,6 +129,9 @@ export function TimeTrackingView({ categories, onManageCategories }: TimeTrackin
   // Wird hochgezaehlt, wenn das Backend meldet, dass sich Daten geaendert
   // haben; der Ladeeffekt unten haengt daran und laeuft dann noch einmal.
   const [reloadKey, setReloadKey] = useState(0);
+  // Aufgaben im Papierkorb: eine Buchung darf auf sie zeigen und soll dann
+  // ihren Titel behalten, statt "Geloeschte Aufgabe" zu heissen.
+  const [trashedTodos, setTrashedTodos] = useState<Todo[]>([]);
 
   const days = useMemo(() => weekDays(monday, settings.showWeekend), [monday, settings.showWeekend]);
   const today = toDateKey(new Date());
@@ -165,6 +180,22 @@ export function TimeTrackingView({ categories, onManageCategories }: TimeTrackin
     };
   }, []);
 
+  // Neu laden, wenn sich die Aufgaben aendern -- Loeschen in der Liste schiebt
+  // eine Aufgabe in den Papierkorb -- und wenn das Backend Aenderungen meldet.
+  // Scheitert das Laden, bleiben die Titel bei "Geloeschte Aufgabe"; das ist
+  // keine Fehlermeldung wert.
+  useEffect(() => {
+    let active = true;
+    listDeletedTodos()
+      .then((loaded) => {
+        if (active) setTrashedTodos(loaded);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [todos, reloadKey]);
+
   useEffect(() => {
     let active = true;
     timeDb.getSettings().then((loaded) => {
@@ -211,6 +242,12 @@ export function TimeTrackingView({ categories, onManageCategories }: TimeTrackin
     return map;
   }, [days, week]);
 
+  /** Name einer gebuchten Aufgabe, auch aus dem Papierkorb oder geloescht. */
+  const todoTitle = useCallback(
+    (id: number) => todoLabel(id, todos, trashedTodos),
+    [todos, trashedTodos]
+  );
+
   const dayBlocks = useMemo(
     () => days.map((day) => ({ day, blocks: buildBlocks(week[day] ?? []) })),
     [days, week]
@@ -223,14 +260,14 @@ export function TimeTrackingView({ categories, onManageCategories }: TimeTrackin
   const noteLabelRows = useMemo(() => {
     const map = new Map<string, NoteLabel[]>();
     for (const day of days) {
-      for (const label of noteLabels(week[day] ?? [])) {
+      for (const label of noteLabels(week[day] ?? [], todoTitle)) {
         const hour = Math.floor(label.startSlot / SLOTS_PER_HOUR);
         const key = `${day}#${hour}`;
         map.set(key, [...(map.get(key) ?? []), label]);
       }
     }
     return map;
-  }, [days, week]);
+  }, [days, week, todoTitle]);
 
   // Eine Kategorie, die es nicht mehr gibt, gilt als Arbeitszeit: geloeschte
   // Kategorien duerfen bereits gebuchte Zeit nicht aus der Summe fallen lassen.
@@ -343,6 +380,17 @@ export function TimeTrackingView({ categories, onManageCategories }: TimeTrackin
       .catch(() => setError("Notiz konnte nicht gespeichert werden."));
   }, [noteDraft, week]);
 
+  const commitTodo = useCallback(
+    (day: string, startSlot: number, todoId: number | null) => {
+      writeSeq.current++;
+      timeDb
+        .setBlockTodo(day, startSlot, todoId)
+        .then((saved) => setWeek((previous) => ({ ...previous, [day]: saved })))
+        .catch(() => setError("Aufgabe konnte nicht zugeordnet werden."));
+    },
+    []
+  );
+
   const removeBlock = useCallback((day: string, startSlot: number, endSlot: number) => {
     writeSeq.current++;
     timeDb
@@ -352,14 +400,14 @@ export function TimeTrackingView({ categories, onManageCategories }: TimeTrackin
   }, []);
 
   const exportCsv = useCallback(() => {
-    const csv = buildCsv(days, week, categoryName, kindOf);
+    const csv = buildCsv(days, week, categoryName, kindOf, todoTitle);
     const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
     const link = document.createElement("a");
     link.href = url;
     link.download = csvFileName(monday);
     link.click();
     URL.revokeObjectURL(url);
-  }, [categoryName, kindOf, days, monday, week]);
+  }, [categoryName, kindOf, todoTitle, days, monday, week]);
 
   const closeSettings = useCallback(() => setShowSettings(false), []);
 
@@ -393,6 +441,9 @@ export function TimeTrackingView({ categories, onManageCategories }: TimeTrackin
           aria-label="Auswertung der Zeiterfassung"
         >
           <ChartIcon />
+        </IconButton>
+        <IconButton variant="icon" onClick={() => setShowReview(true)} aria-label="Rückblick der Woche">
+          <ReviewIcon />
         </IconButton>
         <IconButton
           variant="icon"
@@ -572,60 +623,113 @@ export function TimeTrackingView({ categories, onManageCategories }: TimeTrackin
                       </span>
                     </h3>
                     <ul className="time-block-list">
-                      {blocks.map((block) => (
-                        <li key={block.startSlot} className="time-block">
-                          <span className="time-block-range">
-                            {slotToLabel(block.startSlot)}–{slotToLabel(block.endSlot)}
-                          </span>
-                          <CategoryBadge
-                            variant="list"
-                            color={categoryById.get(block.category_id)?.color ?? null}
-                          >
-                            {categoryName(block.category_id)}
-                          </CategoryBadge>
-                          <span className="time-block-duration">
-                            {formatDuration(block.slotCount)}
-                          </span>
-                          <input
-                            type="text"
-                            className="time-note-input"
-                            placeholder="Notiz"
-                            value={
-                              noteDraft?.date === day && noteDraft.startSlot === block.startSlot
-                                ? noteDraft.value
-                                : block.note
-                            }
-                            onChange={(e) =>
-                              setNoteDraft({
-                                date: day,
-                                startSlot: block.startSlot,
-                                value: e.currentTarget.value,
-                              })
-                            }
-                            onBlur={commitNote}
-                            onKeyDown={(e) => {
-                              if (e.key === "Enter") e.currentTarget.blur();
-                              if (e.key === "Escape") {
-                                setNoteDraft(null);
-                                e.currentTarget.blur();
+                      {blocks.map((block) => {
+                        const options = todoOptions(
+                          todos,
+                          trashedTodos,
+                          block.category_id,
+                          block.todo_id
+                        );
+                        return (
+                          <li key={block.startSlot} className="time-block">
+                            <span className="time-block-range">
+                              {slotToLabel(block.startSlot)}–{slotToLabel(block.endSlot)}
+                            </span>
+                            <CategoryBadge
+                              variant="list"
+                              color={categoryById.get(block.category_id)?.color ?? null}
+                            >
+                              {categoryName(block.category_id)}
+                            </CategoryBadge>
+                            <span className="time-block-duration">
+                              {formatDuration(block.slotCount)}
+                            </span>
+                            {/* Ein Auswahlfeld mit genau einem Aufrufort -- darum
+                                kein Baustein in src/ui/, sondern die Pille der
+                                anderen Auswahlfelder (.category-select). */}
+                            <select
+                              className="category-select time-todo-select"
+                              value={block.todo_id ?? ""}
+                              onChange={(e) =>
+                                commitTodo(
+                                  day,
+                                  block.startSlot,
+                                  e.currentTarget.value ? Number(e.currentTarget.value) : null
+                                )
                               }
-                            }}
-                            aria-label={`Notiz für ${formatDayLabel(day)} ${slotToLabel(
-                              block.startSlot
-                            )}`}
-                          />
-                          <IconButton
-                            variant="action"
-                            danger
-                            onClick={() => removeBlock(day, block.startSlot, block.endSlot)}
-                            aria-label={`Block ${formatDayLabel(day)} ${slotToLabel(
-                              block.startSlot
-                            )} löschen`}
-                          >
-                            <TrashIcon />
-                          </IconButton>
-                        </li>
-                      ))}
+                              aria-label={`Aufgabe für ${formatDayLabel(day)} ${slotToLabel(
+                                block.startSlot
+                              )}`}
+                            >
+                              <option value="">Keine Aufgabe</option>
+                              {options.current && (
+                                <option value={options.current.id}>{options.current.label}</option>
+                              )}
+                              {options.sameCategory.length > 0 && (
+                                <optgroup label={categoryName(block.category_id)}>
+                                  {options.sameCategory.map((option) => (
+                                    <option key={option.id} value={option.id}>
+                                      {option.label}
+                                    </option>
+                                  ))}
+                                </optgroup>
+                              )}
+                              {options.others.length > 0 && (
+                                <optgroup label="Andere Aufgaben">
+                                  {options.others.map((option) => (
+                                    <option key={option.id} value={option.id}>
+                                      {option.label}
+                                    </option>
+                                  ))}
+                                </optgroup>
+                              )}
+                            </select>
+                            <input
+                              type="text"
+                              className="time-note-input"
+                              // Ohne Notiz schlaegt das Feld den Titel der Aufgabe
+                              // vor; das Raster zeigt ihn dann auch. Geschrieben
+                              // wird er nicht -- die Zuordnung steht in todo_id.
+                              placeholder={
+                                block.todo_id === null ? "Notiz" : todoTitle(block.todo_id)
+                              }
+                              value={
+                                noteDraft?.date === day && noteDraft.startSlot === block.startSlot
+                                  ? noteDraft.value
+                                  : block.note
+                              }
+                              onChange={(e) =>
+                                setNoteDraft({
+                                  date: day,
+                                  startSlot: block.startSlot,
+                                  value: e.currentTarget.value,
+                                })
+                              }
+                              onBlur={commitNote}
+                              onKeyDown={(e) => {
+                                if (e.key === "Enter") e.currentTarget.blur();
+                                if (e.key === "Escape") {
+                                  setNoteDraft(null);
+                                  e.currentTarget.blur();
+                                }
+                              }}
+                              aria-label={`Notiz für ${formatDayLabel(day)} ${slotToLabel(
+                                block.startSlot
+                              )}`}
+                            />
+                            <IconButton
+                              variant="action"
+                              danger
+                              onClick={() => removeBlock(day, block.startSlot, block.endSlot)}
+                              aria-label={`Block ${formatDayLabel(day)} ${slotToLabel(
+                                block.startSlot
+                              )} löschen`}
+                            >
+                              <TrashIcon />
+                            </IconButton>
+                          </li>
+                        );
+                      })}
                     </ul>
                   </div>
                 ))
@@ -660,6 +764,14 @@ export function TimeTrackingView({ categories, onManageCategories }: TimeTrackin
           categories={categories}
           monday={monday}
           onClose={() => setShowStats(false)}
+        />
+      )}
+
+      {showReview && (
+        <ReviewModal
+          categories={categories}
+          monday={monday}
+          onClose={() => setShowReview(false)}
         />
       )}
 

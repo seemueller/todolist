@@ -1,5 +1,8 @@
+mod backup;
 mod config_migration;
 mod mcp;
+mod recurrence;
+mod restore;
 mod tags;
 
 use serde::{Deserialize, Serialize};
@@ -24,11 +27,16 @@ struct UpdateCheckResponse {
 /// gilt nur fuer die Top-Level-Argumentnamen eines Commands (hier `date`/`slots`),
 /// nicht fuer Felder innerhalb eines Struct-Arguments. Das Frontend schickt bereits
 /// `category_id`, das passt ohne `rename_all` exakt auf dieses Feld.
+///
+/// `todo_id` ist optional mit `serde(default)`: ein Aufrufer, der das Feld nicht
+/// kennt, bucht weiter ohne Aufgabe, statt am Deserialisieren zu scheitern.
 #[derive(Deserialize)]
 struct TimeSlotInput {
     slot: i64,
     category_id: i64,
     note: String,
+    #[serde(default)]
+    todo_id: Option<i64>,
 }
 
 /// Ersetzt den kompletten Tagesstand in einer einzigen echten Transaktion auf
@@ -51,12 +59,13 @@ async fn replace_time_day_tx(
 
     for slot in slots {
         sqlx::query(
-            "INSERT INTO time_slots (date, slot, category_id, note) VALUES (?, ?, ?, ?)",
+            "INSERT INTO time_slots (date, slot, category_id, note, todo_id) VALUES (?, ?, ?, ?, ?)",
         )
         .bind(date)
         .bind(slot.slot)
         .bind(slot.category_id)
         .bind(&slot.note)
+        .bind(slot.todo_id)
         .execute(&mut *tx)
         .await?;
     }
@@ -114,6 +123,93 @@ async fn set_todo_tags_tx(pool: &Pool<Sqlite>, id: i64, tags: &[String]) -> Resu
 async fn set_todo_tags(app: tauri::AppHandle, id: i64, tags: Vec<String>) -> Result<(), String> {
     let pool = loaded_pool(&app).await?;
     set_todo_tags_tx(&pool, id, &tags).await
+}
+
+/// Erledigt eine Aufgabe -- der einzige Weg, auf dem der SQL-Store der
+/// Oberflaeche "done" schreibt (`completeTodo` in src/todoStoreSql.ts). Eine
+/// Transaktion auf einer gehaltenen Verbindung, aus demselben Grund wie
+/// `replace_time_day_tx`: Status setzen, Folgeaufgabe anlegen, Tags kopieren
+/// und `recurrence` leeren gelingen zusammen oder gar nicht.
+///
+/// `board_order` `None` laesst den Platz stehen. Eine Folgeaufgabe entsteht
+/// nur beim Uebergang nach "done" (siehe `recurrence::spawn_follow_up`); ihre
+/// Id kommt zurueck. Eine unbekannte oder im Papierkorb liegende Id lehnt mit
+/// `Todo <id> not found` ab, derselben Meldung wie die Stores in src/.
+///
+/// `completed_at` folgt in beiden UPDATEs der Regel aus `completed_at.sql`
+/// (`nextCompletedAt` in src/types.ts): beim Uebergang nach "done" jetzt,
+/// bei "done" -> "done" unveraendert. Die Folgeaufgabe startet mit NULL. Wer
+/// beim Erledigen noch etwas mitschreiben will, ergaenzt es hier in beiden
+/// UPDATEs, im localStorage-Store in `writeStatus` und im MCP-Store in
+/// `update_todo_reporting`.
+async fn complete_todo_tx(
+    pool: &Pool<Sqlite>,
+    id: i64,
+    board_order: Option<f64>,
+    today: &str,
+) -> Result<Option<i64>, String> {
+    // Das Datum kommt aus dem Frontend; ein kaputtes darf nicht still zu
+    // "keine Folgeaufgabe" werden.
+    if !recurrence::is_date_key(today) {
+        return Err(format!("Ungueltiges Datum fuer heute: {today:?}"));
+    }
+    let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
+    // Erste Anweisung ist das UPDATE mit Papierkorb-Guard -- kein SELECT
+    // vorab, das ein Fenster zwischen Lesen und Schreiben oeffnete. Trifft es
+    // eine Zeile, war es ein Uebergang nach "done".
+    // Der CASE aus `completed_at.sql` sieht rechts die alten Werte und bekommt
+    // als neuen Status "done" gebunden -- dieselbe Regel wie im MCP-Store.
+    let completed_at = mcp::store::completed_at_assignment();
+    let completed = sqlx::query(&format!(
+        "UPDATE todos SET status = 'done', done = 1, board_order = COALESCE(?, board_order),
+         {completed_at}
+         WHERE id = ? AND deleted_at IS NULL AND status <> 'done'"
+    ))
+    .bind(board_order)
+    .bind("done")
+    .bind(id)
+    .execute(&mut *tx)
+    .await
+    .map_err(|e| e.to_string())?
+    .rows_affected();
+
+    if completed == 0 {
+        // Schon erledigt oder gar nicht da. Erledigt bleibt erledigt, nur der
+        // Platz kann sich aendern; eine Folgeaufgabe entsteht nicht.
+        let touched = sqlx::query(&format!(
+            "UPDATE todos SET done = 1, board_order = COALESCE(?, board_order), {completed_at}
+             WHERE id = ? AND deleted_at IS NULL"
+        ))
+        .bind(board_order)
+        .bind("done")
+        .bind(id)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| e.to_string())?
+        .rows_affected();
+        if touched == 0 {
+            return Err(format!("Todo {id} not found"));
+        }
+        tx.commit().await.map_err(|e| e.to_string())?;
+        return Ok(None);
+    }
+
+    let follow_up = recurrence::spawn_follow_up(&mut tx, id, today)
+        .await
+        .map_err(|e| e.to_string())?;
+    tx.commit().await.map_err(|e| e.to_string())?;
+    Ok(follow_up)
+}
+
+#[tauri::command]
+async fn complete_todo(
+    app: tauri::AppHandle,
+    id: i64,
+    board_order: Option<f64>,
+    today: String,
+) -> Result<Option<i64>, String> {
+    let pool = loaded_pool(&app).await?;
+    complete_todo_tx(&pool, id, board_order, &today).await
 }
 
 /// Wird als Tauri-State gehalten, damit `RunEvent::ExitRequested` den
@@ -479,10 +575,62 @@ pub fn run() {
             CREATE INDEX IF NOT EXISTS idx_todo_tags_name ON todo_tags(name);",
             kind: MigrationKind::Up,
         },
+        // Wann eine Aufgabe erledigt wurde, UTC-ISO wie created_at. Altbestand
+        // bleibt NULL, auch der erledigte: der Zeitpunkt ist unbekannt, und
+        // created_at als Ersatz waere geraten. Gepflegt wird die Spalte bei
+        // jedem Statuswechsel nach `completed_at.sql` (= nextCompletedAt in
+        // src/types.ts).
+        Migration {
+            version: 17,
+            description: "add_completed_at_to_todos",
+            sql: "ALTER TABLE todos ADD COLUMN completed_at TEXT DEFAULT NULL;",
+            kind: MigrationKind::Up,
+        },
+        // Eine Zeitbuchung kann einer Aufgabe gehoeren. Bewusst KEIN
+        // Fremdschluessel, aus demselben Grund wie bei Migration 9: sqlx setzt
+        // `foreign_keys = ON`, ein ON DELETE CASCADE risse beim endgueltigen
+        // Loeschen einer Aufgabe ihre gebuchte Zeit mit, und ON DELETE SET NULL
+        // vergaesse die Zuordnung still. Die Buchung ueberlebt ihre Aufgabe; die
+        // Oberflaeche nennt sie dann "Geloeschte Aufgabe". Der Index traegt die
+        // Summe je Aufgabe im Detailfenster (`countTodoSlots`).
+        Migration {
+            version: 18,
+            description: "add_todo_id_to_time_slots",
+            sql: "ALTER TABLE time_slots ADD COLUMN todo_id INTEGER DEFAULT NULL;
+            CREATE INDEX IF NOT EXISTS idx_time_slots_todo_id ON time_slots(todo_id);",
+            kind: MigrationKind::Up,
+        },
+        // Wie oft sich eine Aufgabe wiederholt: "daily", "weekdays", "weekly",
+        // "monthly" oder "yearly"; NULL heisst einmalig. Kein CHECK-Constraint:
+        // gelesen wird ueber `toRecurrence` (src/types.ts), das Unbekanntes als
+        // einmalig nimmt, und geschrieben nur ueber die Oberflaeche und die
+        // MCP-Grenze, die beide pruefen. Bestandsaufgaben bleiben einmalig.
+        Migration {
+            version: 19,
+            description: "add_recurrence_to_todos",
+            sql: "ALTER TABLE todos ADD COLUMN recurrence TEXT DEFAULT NULL;",
+            kind: MigrationKind::Up,
+        },
+        // Der Ankertag einer monatlichen oder jaehrlichen Wiederholung (1-31):
+        // der Tag, auf den sie zielt, auch wenn ein kurzer Monat ihn gerade
+        // klemmt -- sonst wanderte "am 31." nach dem Februar auf den 28. NULL
+        // heisst: Tag der aktuellen Faelligkeit (Altbestand). Gesetzt wird er
+        // beim Setzen der Wiederholung und beim Aendern der Faelligkeit einer
+        // wiederkehrenden Aufgabe (`nextRecurrenceAnchor` in src/types.ts).
+        Migration {
+            version: 20,
+            description: "add_recurrence_anchor_to_todos",
+            sql: "ALTER TABLE todos ADD COLUMN recurrence_anchor INTEGER DEFAULT NULL;",
+            kind: MigrationKind::Up,
+        },
     ];
 
     tauri::Builder::default()
+        .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_opener::init())
+        // Speichern-Dialog fuer den Export; geschrieben wird per
+        // `backup::save_export_file`, nicht ueber ein fs-Plugin.
+        .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(
             tauri_plugin_sql::Builder::default()
@@ -494,7 +642,11 @@ pub fn run() {
             install_update,
             mcp_status,
             replace_time_day,
-            set_todo_tags
+            set_todo_tags,
+            backup::run_daily_backup,
+            backup::save_export_file,
+            restore::import_backup,
+            complete_todo
         ])
         .setup(|app| {
             let cancel = tokio_util::sync::CancellationToken::new();
@@ -520,15 +672,16 @@ mod tests {
     use super::*;
     use sqlx::SqlitePool;
 
-    /// Muss dem echten Schema nach Migration 9 entsprechen -- insbesondere ohne
-    /// `REFERENCES categories(id)`. Solange hier ein anderes Schema stand als in
-    /// der Migration, konnte kein Rust-Test das ON DELETE CASCADE bemerken, das
-    /// Migration 7 mitbrachte.
+    /// Muss dem echten Schema nach Migration 18 entsprechen -- insbesondere ohne
+    /// `REFERENCES categories(id)` und ohne Fremdschluessel auf `todos`. Solange
+    /// hier ein anderes Schema stand als in der Migration, konnte kein Rust-Test
+    /// das ON DELETE CASCADE bemerken, das Migration 7 mitbrachte.
     const TIME_SLOTS_SCHEMA: &str = "CREATE TABLE time_slots (
         date TEXT NOT NULL,
         slot INTEGER NOT NULL,
         category_id INTEGER NOT NULL,
         note TEXT NOT NULL DEFAULT '',
+        todo_id INTEGER DEFAULT NULL,
         PRIMARY KEY (date, slot)
     );";
 
@@ -576,7 +729,75 @@ mod tests {
             slot,
             category_id,
             note: note.to_string(),
+            todo_id: None,
         }
+    }
+
+    fn todo_slot(slot: i64, category_id: i64, todo_id: i64) -> TimeSlotInput {
+        TimeSlotInput {
+            slot,
+            category_id,
+            note: String::new(),
+            todo_id: Some(todo_id),
+        }
+    }
+
+    async fn day_todos(pool: &Pool<Sqlite>, date: &str) -> Vec<(i64, Option<i64>)> {
+        sqlx::query_as::<_, (i64, Option<i64>)>(
+            "SELECT slot, todo_id FROM time_slots WHERE date = ? ORDER BY slot",
+        )
+        .bind(date)
+        .fetch_all(pool)
+        .await
+        .expect("select day todos")
+    }
+
+    #[tokio::test]
+    async fn replacing_a_day_stores_the_todo_of_each_slot() {
+        let pool = setup().await;
+
+        replace_time_day_tx(
+            &pool,
+            "2026-09-03",
+            &[todo_slot(32, 1, 7), todo_slot(33, 1, 7), slot(34, 1, "")],
+        )
+        .await
+        .expect("replace should succeed");
+
+        assert_eq!(
+            day_todos(&pool, "2026-09-03").await,
+            vec![(32, Some(7)), (33, Some(7)), (34, None)]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_failed_replace_keeps_the_todos_of_the_original_day() {
+        let pool = setup().await;
+        replace_time_day_tx(&pool, "2026-09-03", &[todo_slot(32, 1, 7)])
+            .await
+            .expect("initial replace should succeed");
+
+        let result = replace_time_day_tx(
+            &pool,
+            "2026-09-03",
+            &[todo_slot(40, 2, 8), todo_slot(40, 2, 8)],
+        )
+        .await;
+        assert!(result.is_err(), "duplicate slot should fail the replace");
+
+        assert_eq!(day_todos(&pool, "2026-09-03").await, vec![(32, Some(7))]);
+    }
+
+    #[test]
+    fn a_slot_without_a_todo_field_deserializes_to_none() {
+        let input: TimeSlotInput =
+            serde_json::from_str(r#"{"slot": 3, "category_id": 1, "note": ""}"#)
+                .expect("an old payload must still deserialize");
+        assert_eq!(input.todo_id, None);
+        let with: TimeSlotInput =
+            serde_json::from_str(r#"{"slot": 3, "category_id": 1, "note": "", "todo_id": 9}"#)
+                .expect("payload with todo");
+        assert_eq!(with.todo_id, Some(9));
     }
 
     #[test]
@@ -779,5 +1000,290 @@ mod tests {
 
         assert!(result.is_err());
         assert_eq!(tag_names(&pool, id).await, vec!["alt"]);
+    }
+
+    /// Eine wiederkehrende Aufgabe mit Kategorie und zwei Tags, faellig am
+    /// 30.11.2026, woechentlich.
+    async fn insert_recurring(pool: &Pool<Sqlite>) -> i64 {
+        sqlx::query("INSERT INTO categories (id, name, color) VALUES (1, 'Buero', '#111111')")
+            .execute(pool)
+            .await
+            .expect("insert category");
+        let id: i64 = sqlx::query_scalar(
+            "INSERT INTO todos (title, description, type, created_at, due_date, category_id, recurrence, board_order)
+             VALUES ('Timesheet', 'Stunden', 'story', '2026-01-01T00:00:00.000Z', '2026-11-30', 1, 'weekly', 5)
+             RETURNING id",
+        )
+        .fetch_one(pool)
+        .await
+        .expect("insert todo");
+        set_todo_tags_tx(pool, id, &["zeit".to_string(), "buero".to_string()])
+            .await
+            .expect("tags");
+        id
+    }
+
+    async fn todo_count(pool: &Pool<Sqlite>) -> i64 {
+        sqlx::query_scalar("SELECT COUNT(*) FROM todos")
+            .fetch_one(pool)
+            .await
+            .expect("count")
+    }
+
+    type TodoState = (String, i64, Option<String>, f64);
+
+    async fn todo_state(pool: &Pool<Sqlite>, id: i64) -> TodoState {
+        sqlx::query_as("SELECT status, done, recurrence, board_order FROM todos WHERE id = ?")
+            .bind(id)
+            .fetch_one(pool)
+            .await
+            .expect("select todo")
+    }
+
+    #[tokio::test]
+    async fn completing_a_recurring_todo_creates_the_follow_up_with_its_tags() {
+        let pool = tag_pool().await;
+        let id = insert_recurring(&pool).await;
+
+        let follow_up = complete_todo_tx(&pool, id, None, "2026-11-30")
+            .await
+            .expect("complete")
+            .expect("a follow-up");
+
+        assert_eq!(
+            todo_state(&pool, id).await,
+            ("done".to_string(), 1, None, 5.0),
+            "done, recurrence gone, place kept"
+        );
+        let row: (String, String, String, String, Option<i64>, Option<String>, String, i64, f64) =
+            sqlx::query_as(
+                "SELECT title, description, type, status, category_id, due_date, recurrence, done, board_order
+                 FROM todos WHERE id = ?",
+            )
+            .bind(follow_up)
+            .fetch_one(&pool)
+            .await
+            .expect("follow-up row");
+        assert_eq!(
+            row,
+            (
+                "Timesheet".to_string(),
+                "Stunden".to_string(),
+                "story".to_string(),
+                "todo".to_string(),
+                Some(1),
+                Some("2026-12-07".to_string()),
+                "weekly".to_string(),
+                0,
+                0.0
+            )
+        );
+        assert_eq!(tag_names(&pool, follow_up).await, vec!["buero", "zeit"]);
+        assert_eq!(tag_names(&pool, id).await, vec!["buero", "zeit"], "the old one keeps its tags");
+    }
+
+    #[tokio::test]
+    async fn completing_from_the_board_sets_the_place() {
+        let pool = tag_pool().await;
+        let id = insert_todo(&pool, false).await;
+
+        let follow_up = complete_todo_tx(&pool, id, Some(2.5), "2026-11-30")
+            .await
+            .expect("complete");
+
+        assert_eq!(follow_up, None, "a one-off todo has no follow-up");
+        assert_eq!(todo_state(&pool, id).await, ("done".to_string(), 1, None, 2.5));
+    }
+
+    #[tokio::test]
+    async fn completing_twice_creates_only_one_follow_up() {
+        let pool = tag_pool().await;
+        let id = insert_recurring(&pool).await;
+
+        complete_todo_tx(&pool, id, None, "2026-11-30").await.expect("first");
+        // Wieder oeffnen und erneut erledigen: die Wiederholung ist weg.
+        sqlx::query("UPDATE todos SET status = 'todo', done = 0 WHERE id = ?")
+            .bind(id)
+            .execute(&pool)
+            .await
+            .expect("reopen");
+        let again = complete_todo_tx(&pool, id, None, "2026-11-30").await.expect("second");
+
+        assert_eq!(again, None);
+        assert_eq!(todo_count(&pool).await, 2);
+    }
+
+    #[tokio::test]
+    async fn completing_an_already_done_todo_creates_nothing() {
+        let pool = tag_pool().await;
+        let id = insert_recurring(&pool).await;
+        sqlx::query("UPDATE todos SET status = 'done', done = 1 WHERE id = ?")
+            .bind(id)
+            .execute(&pool)
+            .await
+            .expect("mark done");
+
+        let result = complete_todo_tx(&pool, id, Some(1.0), "2026-11-30").await.expect("ok");
+
+        assert_eq!(result, None);
+        assert_eq!(todo_count(&pool).await, 1);
+        assert_eq!(
+            todo_state(&pool, id).await,
+            ("done".to_string(), 1, Some("weekly".to_string()), 1.0)
+        );
+    }
+
+    #[tokio::test]
+    async fn completing_refuses_unknown_and_trashed_todos() {
+        let pool = tag_pool().await;
+        let trashed = insert_todo(&pool, true).await;
+
+        for id in [trashed, 999] {
+            let error = complete_todo_tx(&pool, id, None, "2026-11-30")
+                .await
+                .expect_err("not writable");
+            assert_eq!(error, format!("Todo {id} not found"));
+        }
+        assert_eq!(todo_state(&pool, trashed).await.0, "todo");
+    }
+
+    #[tokio::test]
+    async fn a_failure_while_copying_the_tags_leaves_everything_unchanged() {
+        let pool = tag_pool().await;
+        let id = insert_recurring(&pool).await;
+        // Bricht beim Kopieren der Tags ab -- nach dem Statuswechsel und dem
+        // INSERT der Folgeaufgabe, also mitten im Schreibvorgang.
+        sqlx::query(&format!(
+            "CREATE TRIGGER fail_on_copy BEFORE INSERT ON todo_tags
+             WHEN NEW.todo_id <> {id} BEGIN SELECT RAISE(ABORT, 'kaputt'); END;"
+        ))
+        .execute(&pool)
+        .await
+        .expect("trigger");
+
+        let result = complete_todo_tx(&pool, id, Some(9.0), "2026-11-30").await;
+
+        assert!(result.is_err());
+        assert_eq!(todo_count(&pool).await, 1, "no half-made follow-up");
+        assert_eq!(
+            todo_state(&pool, id).await,
+            ("todo".to_string(), 0, Some("weekly".to_string()), 5.0),
+            "the old todo is exactly as before"
+        );
+        assert_eq!(completed_at_of(&pool, id).await, None, "no completion time either");
+    }
+
+    async fn completed_at_of(pool: &Pool<Sqlite>, id: i64) -> Option<String> {
+        sqlx::query_scalar("SELECT completed_at FROM todos WHERE id = ?")
+            .bind(id)
+            .fetch_one(pool)
+            .await
+            .expect("select completed_at")
+    }
+
+    #[tokio::test]
+    async fn completing_sets_completed_at_and_the_follow_up_starts_without_one() {
+        let pool = tag_pool().await;
+        let id = insert_recurring(&pool).await;
+
+        let follow_up = complete_todo_tx(&pool, id, None, "2026-11-30")
+            .await
+            .expect("complete")
+            .expect("a follow-up");
+
+        let stamp = completed_at_of(&pool, id).await.expect("completed_at is set");
+        // Dasselbe ISO-Format wie created_at: "YYYY-MM-DDTHH:MM:SS.sssZ".
+        assert_eq!(stamp.len(), 24, "{stamp}");
+        assert!(stamp.contains('T') && stamp.ends_with('Z'), "{stamp}");
+        assert_eq!(completed_at_of(&pool, follow_up).await, None);
+    }
+
+    #[tokio::test]
+    async fn completing_an_already_done_todo_keeps_its_completed_at() {
+        let pool = tag_pool().await;
+        let id = insert_todo(&pool, false).await;
+        sqlx::query(
+            "UPDATE todos SET status = 'done', done = 1, completed_at = '2026-01-05T10:00:00.000Z' WHERE id = ?",
+        )
+        .bind(id)
+        .execute(&pool)
+        .await
+        .expect("mark done");
+
+        complete_todo_tx(&pool, id, Some(4.0), "2026-11-30").await.expect("ok");
+
+        assert_eq!(
+            completed_at_of(&pool, id).await.as_deref(),
+            Some("2026-01-05T10:00:00.000Z"),
+            "done -> done leaves the time alone"
+        );
+    }
+
+    async fn insert_monthly(pool: &Pool<Sqlite>, due: &str, anchor: Option<i64>) -> i64 {
+        sqlx::query_scalar(
+            "INSERT INTO todos (title, created_at, due_date, recurrence, recurrence_anchor)
+             VALUES ('Reisekosten', '2026-01-01T00:00:00.000Z', ?, 'monthly', ?) RETURNING id",
+        )
+        .bind(due)
+        .bind(anchor)
+        .fetch_one(pool)
+        .await
+        .expect("insert todo")
+    }
+
+    async fn due_and_anchor(pool: &Pool<Sqlite>, id: i64) -> (Option<String>, Option<i64>) {
+        sqlx::query_as("SELECT due_date, recurrence_anchor FROM todos WHERE id = ?")
+            .bind(id)
+            .fetch_one(pool)
+            .await
+            .expect("select")
+    }
+
+    #[tokio::test]
+    async fn the_anchor_keeps_month_end_across_february() {
+        let pool = tag_pool().await;
+        // Altbestand ohne Anker: der Tag der Faelligkeit (31) wird zum Anker.
+        let mut id = insert_monthly(&pool, "2026-01-31", None).await;
+        let mut seen = Vec::new();
+        for today in ["2026-01-31", "2026-02-28", "2026-03-31"] {
+            id = complete_todo_tx(&pool, id, None, today)
+                .await
+                .expect("complete")
+                .expect("a follow-up");
+            seen.push(due_and_anchor(&pool, id).await);
+        }
+        assert_eq!(
+            seen,
+            vec![
+                (Some("2026-02-28".to_string()), Some(31)),
+                (Some("2026-03-31".to_string()), Some(31)),
+                (Some("2026-04-30".to_string()), Some(31)),
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_broken_due_date_completes_without_follow_up_and_drops_the_recurrence() {
+        let pool = tag_pool().await;
+        let id = insert_monthly(&pool, "2026-02-30", Some(30)).await;
+
+        let follow_up = complete_todo_tx(&pool, id, None, "2026-11-30").await.expect("ok");
+
+        assert_eq!(follow_up, None);
+        assert_eq!(todo_count(&pool).await, 1);
+        let (status, done, recurrence, _) = todo_state(&pool, id).await;
+        assert_eq!((status.as_str(), done, recurrence), ("done", 1, None));
+        assert_eq!(due_and_anchor(&pool, id).await.1, None);
+    }
+
+    #[tokio::test]
+    async fn completing_refuses_a_broken_today() {
+        let pool = tag_pool().await;
+        let id = insert_monthly(&pool, "2026-01-31", None).await;
+        let error = complete_todo_tx(&pool, id, None, "30.11.2026")
+            .await
+            .expect_err("no valid date");
+        assert!(error.contains("30.11.2026"), "{error}");
+        assert_eq!(todo_state(&pool, id).await.0, "todo", "nothing written");
     }
 }

@@ -1,6 +1,7 @@
-import { Category, TimeKind, Todo, TodoStatus, TodoType } from "./types";
+import { Category, Recurrence, TimeKind, Todo, TodoStatus, TodoType } from "./types";
 import { DaySlot } from "./timeSlots";
 import { TimeSettings, TimeSlotRecord } from "./timeTypes";
+import { BackupData } from "./backupFormat";
 
 /**
  * Was `updateTodoFields` aendern soll. Ein fehlendes Feld bleibt unveraendert;
@@ -40,7 +41,25 @@ export interface TodoFieldsPatch {
    * dieselben Werte noch einmal -- beide Schritte sind idempotent.
    */
   tags?: string[];
+  /**
+   * Wiederholung; `null` macht die Aufgabe einmalig, fehlend laesst sie
+   * stehen. Die Stores pruefen nicht, ob eine Faelligkeit da ist -- das
+   * erzwingt das Detailfenster, an der MCP-Grenze `tools.rs`. Fehlt sie beim
+   * Erledigen trotzdem, rechnet `nextDueDate` ab heute.
+   */
+  recurrence?: Recurrence | null;
 }
+
+/**
+ * Was ein Statuswechsel zurueckgibt: die geaenderte Aufgabe -- und, falls das
+ * Erledigen einer wiederkehrenden Aufgabe eine Folgeaufgabe erzeugt hat, diese
+ * unter `followUp`. Ohne Folgeaufgabe fehlt das Feld ganz (nicht `undefined`
+ * als Schluessel), damit bestehende Vergleiche mit `toEqual` weiter tragen.
+ * Additiv statt eines eigenen Rueckgabeobjekts, damit kein bestehender
+ * Aufrufer umgebaut werden muss; wer das Ergebnis in den React-State legt,
+ * streift `followUp` vorher ab.
+ */
+export type StatusResult = Todo & { followUp?: Todo };
 
 /**
  * Everything db.ts needs from a storage backend. Every implementation must keep
@@ -48,7 +67,7 @@ export interface TodoFieldsPatch {
  * active.
  */
 export interface TodoStore {
-  /** Alle Todos, neueste zuerst (nach created_at, bei Gleichstand nach id); optional auf eine Kategorie gefiltert. */
+  /** Alle Todos, neueste zuerst (nach created_at, bei Gleichstand nach id); optional auf eine Kategorie gefiltert. Der Rueckblick filtert hieraus die erledigten -- dafuer gibt es bewusst keine eigene Abfrage. */
   listTodos(categoryId?: number | null): Promise<Todo[]>;
   /**
    * Legt ein neues Todo im Status "todo" an; category_name/category_color
@@ -74,14 +93,37 @@ export interface TodoStore {
    * Datenbank oder nichts davon.
    *
    * Ein leerer Patch schreibt nicht und gibt die Aufgabe unveraendert zurueck.
+   * Der Patch kennt keinen Status, `completed_at` bleibt also immer stehen.
    * Wird `categoryId` gesetzt, werden category_name/category_color neu
    * denormalisiert. Lehnt mit `Todo <id> not found` ab, wenn `id` kein
    * bestehendes Todo referenziert — als Promise-Rejection, nie als synchroner
    * throw.
    */
   updateTodoFields(id: number, patch: TodoFieldsPatch): Promise<Todo>;
-  /** Haelt `done` konsistent zu `status` ("done" <=> done === true); lehnt mit `Todo <id> not found` ab, wenn `id` kein bestehendes Todo referenziert — als Promise-Rejection, nie als synchroner throw. */
-  updateTodoStatus(id: number, status: TodoStatus): Promise<Todo>;
+  /**
+   * Haelt `done` konsistent zu `status` ("done" <=> done === true) und pflegt
+   * `completed_at` nach `nextCompletedAt` aus types.ts: Wechsel nach "done"
+   * setzt den Zeitpunkt (UTC-ISO wie `created_at`), "done" -> "done" laesst ihn
+   * unveraendert, jeder andere Status leert ihn -- im selben Schreibvorgang wie
+   * den Status. Lehnt mit `Todo <id> not found` ab, wenn `id` kein bestehendes
+   * Todo referenziert — als Promise-Rejection, nie als synchroner throw.
+   *
+   * **Erledigen einer wiederkehrenden Aufgabe.** Gilt hier, in
+   * `updateTodoStatusAndOrder` und in `toggleTodoDone` gleich: wechselt eine
+   * Aufgabe mit `recurrence` von nicht-erledigt nach "done", verliert sie ihre
+   * `recurrence`, und in demselben Schreibvorgang entsteht eine neue Aufgabe
+   * mit Titel, Beschreibung, Typ, Kategorie, Tags und `recurrence` der alten,
+   * Status "todo", `board_order` 0, `completed_at` null, Faelligkeit nach `nextDueDate` (types.ts)
+   * ab der bisherigen Faelligkeit und dem lokalen Heute. Sie kommt als
+   * `followUp` zurueck (siehe `StatusResult`); den Ankertag der Wiederholung
+   * erbt sie. Liefert `nextDueDate` keinen Termin (kaputte Faelligkeit),
+   * entsteht keine Folgeaufgabe, die `recurrence` faellt trotzdem weg.
+   * Eine schon erledigte Aufgabe
+   * erneut zu erledigen erzeugt nichts. Im SQL-Store geht jedes Erledigen
+   * ueber den Tauri-Command `complete_todo`, weil diese Schritte nur dort
+   * eine Transaktion bilden.
+   */
+  updateTodoStatus(id: number, status: TodoStatus): Promise<StatusResult>;
   /**
    * Setzt nur den Platz der Karte in ihrer Brett-Spalte. Kleiner Wert heisst
    * weiter oben; den Wert selbst rechnet `computeBoardOrder` in types.ts aus.
@@ -94,13 +136,15 @@ export interface TodoStore {
    * andere Spalte des Bretts ist. Kein Wrapper um `updateTodoStatus`: zwei
    * getrennte Schreibvorgaenge liessen die Karte sichtbar an der falschen
    * Stelle aufblitzen, und ein Fehler dazwischen liesse sie halb verschoben
-   * zurueck. Haelt `done` konsistent zu `status` ("done" <=> done === true);
-   * lehnt mit `Todo <id> not found` ab, wenn `id` kein bestehendes Todo
-   * referenziert — als Promise-Rejection, nie als synchroner throw.
+   * zurueck. Haelt `done` konsistent zu `status` ("done" <=> done === true)
+   * und pflegt `completed_at` wie `updateTodoStatus`; lehnt mit `Todo <id> not found` ab, wenn `id` kein bestehendes Todo
+   * referenziert — als Promise-Rejection, nie als synchroner throw. Erledigt
+   * der Zug eine wiederkehrende Aufgabe, gilt die Regel bei
+   * `updateTodoStatus`; die Folgeaufgabe startet mit `board_order` 0.
    */
-  updateTodoStatusAndOrder(id: number, status: TodoStatus, order: number): Promise<Todo>;
-  /** Haelt `status` konsistent zu `done`; lehnt mit `Todo <id> not found` ab, wenn `id` kein bestehendes Todo referenziert — als Promise-Rejection, nie als synchroner throw. */
-  toggleTodoDone(id: number, done: boolean): Promise<Todo>;
+  updateTodoStatusAndOrder(id: number, status: TodoStatus, order: number): Promise<StatusResult>;
+  /** Haelt `status` konsistent zu `done` ("todo" beim Wiederoeffnen) und pflegt `completed_at` wie `updateTodoStatus`; lehnt mit `Todo <id> not found` ab, wenn `id` kein bestehendes Todo referenziert — als Promise-Rejection, nie als synchroner throw. Erledigen einer wiederkehrenden Aufgabe: siehe `updateTodoStatus`. */
+  toggleTodoDone(id: number, done: boolean): Promise<StatusResult>;
   /** Legt die Aufgabe in den Papierkorb (setzt `deleted_at`); eine unbekannte oder bereits abgelegte Id bleibt folgenlos. Endgueltig entfernt erst `purgeTodo`. */
   deleteTodo(id: number): Promise<number>;
   /**
@@ -221,6 +265,43 @@ export interface TimeStore {
   paintSlots(date: string, indices: number[], categoryId: number | null): Promise<DaySlot[]>;
   /** Setzt die Notiz des Blocks, in dem `slot` liegt. */
   setBlockNote(date: string, slot: number, note: string): Promise<DaySlot[]>;
+  /**
+   * Ordnet den Block, in dem `slot` liegt, der Aufgabe `todoId` zu; null nimmt
+   * die Zuordnung weg. Die Regel (Verschmelzen, Notiz) steht in `setBlockTodo`
+   * in timeSlots.ts. Ob es die Aufgabe gibt, prueft der Store nicht: eine
+   * Buchung darf auf eine geloeschte Aufgabe zeigen, sie ueberlebt sie ja auch.
+   * Die Auswahl in der Oberflaeche bietet ohnehin nur bestehende an.
+   */
+  setBlockTodo(date: string, slot: number, todoId: number | null): Promise<DaySlot[]>;
+  /**
+   * Anzahl aller gebuchten Viertelstunden mit dieser Aufgabe, ueber alle Tage.
+   * Eine eigene Abfrage statt `listRange` ueber alles, damit das Detailfenster
+   * nicht die ganze Historie laden muss.
+   */
+  countTodoSlots(todoId: number): Promise<number>;
   /** Loescht einen ganzen Block. */
   clearBlock(date: string, startSlot: number, endSlot: number): Promise<DaySlot[]>;
+}
+
+/**
+ * Export und Import aller Daten (backupDb.ts). Eigene Schnittstelle statt je
+ * zwei Methoden an `TodoStore` und `TimeStore`: beide Operationen umfassen
+ * Aufgaben, Kategorien und Zeit zugleich. Das Format und seine Pruefung
+ * liegen in backupFormat.ts, nicht hier.
+ */
+export interface BackupStore {
+  /**
+   * Alles ausser Token und Oberflaechen-Vorlieben: Kategorien, Aufgaben samt
+   * Papierkorb (mit `deleted_at`) und Tags, alle Zeitbuchungen und die
+   * Zeit-Einstellungen. Jede Liste nach Id bzw. nach Datum und Slot sortiert,
+   * damit zwei Exporte desselben Stands gleich aussehen.
+   */
+  exportData(): Promise<BackupData>;
+  /**
+   * Ersetzt **alle** Daten durch `data`, ganz oder gar nicht. `data` kommt aus
+   * `parseBackup` und ist geprueft; Ids bleiben erhalten. Der MCP-Token
+   * (`app_settings`) bleibt unberuehrt. Der SQL-Store legt vorher eine
+   * Sicherung an und lehnt ab, wenn das scheitert.
+   */
+  importData(data: BackupData): Promise<void>;
 }

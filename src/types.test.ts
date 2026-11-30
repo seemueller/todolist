@@ -1,5 +1,9 @@
 import { describe, it, expect } from "vitest";
 import {
+  nextDueDate,
+  nextRecurrenceAnchor,
+  toRecurrence,
+  toRecurrenceAnchor,
   fromRow,
   fromCategoryRow,
   TodoRow,
@@ -20,6 +24,15 @@ import {
   normalizeTag,
   normalizeTags,
   parseTags,
+  matchesSearch,
+  todayStr,
+  isDueToday,
+  isOverdue,
+  isDueUpcoming,
+  nextCompletedAt,
+  completedDayKey,
+  formatCompletedAt,
+  TodoStatus,
 } from "./types";
 import { readFileSync } from "node:fs";
 // Aliased wie in migrations.test.ts: jsdom ersetzt das globale URL.
@@ -54,11 +67,13 @@ describe("fromRow", () => {
       type: "task",
       tags: [],
       created_at: "2026-01-01T00:00:00Z",
+      completed_at: null,
       due_date: null,
       category_id: null,
       category_name: null,
       category_color: null,
       board_order: 0,
+      recurrence: null,
     });
   });
 
@@ -246,11 +261,13 @@ describe("sortTodos", () => {
     type: "task",
     tags: [],
     created_at,
+    completed_at: null,
     due_date: null,
     category_id: null,
     category_name: null,
     category_color: null,
     board_order: 0,
+    recurrence: null,
   });
 
   it("orders by created_at, newest first", () => {
@@ -352,11 +369,13 @@ describe("sortBoardTodos", () => {
     type: "task",
     tags: [],
     created_at: "2026-01-01T00:00:00.000Z",
+    completed_at: null,
     due_date: null,
     category_id: null,
     category_name: null,
     category_color: null,
     board_order: 0,
+    recurrence: null,
     ...over,
   });
 
@@ -486,6 +505,89 @@ describe("normalizeTag", () => {
   });
 });
 
+// Dieselbe Tabelle prueft src-tauri/src/recurrence.rs -- Oberflaeche und MCP
+// muessen dieselbe Folgeaufgabe erzeugen.
+const RECURRENCE_CASES = JSON.parse(
+  readFileSync(new NodeURL("../src-tauri/src/recurrence_cases.json", import.meta.url), "utf8")
+) as {
+  due: string | null;
+  recurrence: string;
+  anchor: number | null;
+  today: string;
+  next: string | null;
+}[];
+
+describe("nextDueDate", () => {
+  it.each(RECURRENCE_CASES)(
+    "$recurrence ab $due (Anker $anchor) am $today -> $next",
+    ({ due, recurrence, anchor, today, next }) => {
+      expect(nextDueDate(due, recurrence, today, anchor)).toBe(next);
+    }
+  );
+
+  it("wandert mit Anker nicht zum Monatsende", () => {
+    let due = "2026-01-31";
+    const seen: string[] = [];
+    for (let i = 0; i < 4; i++) {
+      due = nextDueDate(due, "monthly", due, 31) as string;
+      seen.push(due);
+    }
+    expect(seen).toEqual(["2026-02-28", "2026-03-31", "2026-04-30", "2026-05-31"]);
+  });
+});
+
+describe("nextRecurrenceAnchor", () => {
+  const plain = { due_date: "2026-01-31", recurrence: null };
+  const monthly = { due_date: "2026-01-31", recurrence: "monthly" as const };
+
+  it("setzt den Anker, wenn eine Wiederholung gesetzt wird", () => {
+    expect(nextRecurrenceAnchor(plain, { recurrence: "monthly" })).toBe(31);
+    expect(nextRecurrenceAnchor(plain, { recurrence: "monthly", dueDate: "2026-02-15" })).toBe(15);
+  });
+
+  it("folgt einer geaenderten Faelligkeit nur bei wiederkehrenden Aufgaben", () => {
+    expect(nextRecurrenceAnchor(monthly, { dueDate: "2026-03-30" })).toBe(30);
+    expect(nextRecurrenceAnchor(plain, { dueDate: "2026-03-30" })).toBeUndefined();
+  });
+
+  it("leert ihn mit der Wiederholung und laesst ihn sonst stehen", () => {
+    expect(nextRecurrenceAnchor(monthly, { recurrence: null })).toBeNull();
+    expect(nextRecurrenceAnchor(monthly, {})).toBeUndefined();
+  });
+
+  it("liest gespeicherte Werte streng", () => {
+    expect(toRecurrenceAnchor(31)).toBe(31);
+    expect(toRecurrenceAnchor(0)).toBeNull();
+    expect(toRecurrenceAnchor(2.5)).toBeNull();
+    expect(toRecurrenceAnchor("5")).toBeNull();
+  });
+});
+
+describe("toRecurrence", () => {
+  it("nimmt die fuenf Werte und macht alles andere einmalig", () => {
+    expect(toRecurrence("weekly")).toBe("weekly");
+    expect(toRecurrence("weekdays")).toBe("weekdays");
+    expect(toRecurrence("hourly")).toBeNull();
+    expect(toRecurrence(undefined)).toBeNull();
+    expect(toRecurrence(null)).toBeNull();
+  });
+
+  it("fromRow liest einen alten Eintrag ohne Spalte als einmalig", () => {
+    const row: TodoRow = {
+      id: 1,
+      title: "Alt",
+      done: 0,
+      created_at: "2026-01-01T00:00:00.000Z",
+      due_date: null,
+      category_id: null,
+      category_name: null,
+      category_color: null,
+    };
+    expect(fromRow(row).recurrence).toBeNull();
+    expect(fromRow({ ...row, recurrence: "monthly" }).recurrence).toBe("monthly");
+  });
+});
+
 describe("normalizeTags", () => {
   it("normalisiert, entfernt Dubletten und Leeres, sortiert", () => {
     expect(normalizeTags(["Zebra", "  alpha", "ALPHA", " ", "ärger"])).toEqual([
@@ -529,5 +631,146 @@ describe("fromRow tags", () => {
       tags: '["frontend"]',
     });
     expect(todo.tags).toEqual(["frontend"]);
+  });
+});
+
+describe("matchesSearch", () => {
+  const todo = {
+    title: "Login hakt",
+    description: "Nach dem **Update** kommt ein Fehler.",
+    tags: ["bug", "frontend"],
+  };
+
+  it("trifft bei leerer oder nur aus Leerraum bestehender Anfrage alles", () => {
+    expect(matchesSearch(todo, "")).toBe(true);
+    expect(matchesSearch(todo, "   ")).toBe(true);
+  });
+
+  it("sucht im Titel ohne Ruecksicht auf Gross- und Kleinschreibung", () => {
+    expect(matchesSearch(todo, "LOGIN")).toBe(true);
+    expect(matchesSearch(todo, "hak")).toBe(true);
+  });
+
+  it("sucht in der Beschreibung", () => {
+    expect(matchesSearch(todo, "update")).toBe(true);
+    expect(matchesSearch(todo, "fehler")).toBe(true);
+  });
+
+  it("sucht in den Tags, auch als Teilstring", () => {
+    expect(matchesSearch(todo, "Bug")).toBe(true);
+    expect(matchesSearch(todo, "front")).toBe(true);
+  });
+
+  it("sucht die Anfrage als Ganzes, nicht Wort fuer Wort", () => {
+    expect(matchesSearch(todo, "  login hakt ")).toBe(true);
+    // "a" steckt in "hakt" -- trotzdem kein Treffer, weil "login a" nirgends steht.
+    expect(matchesSearch(todo, "login a")).toBe(false);
+    expect(matchesSearch(todo, "login bug")).toBe(false);
+  });
+
+  it("trifft nicht, wenn das Wort nirgends steht", () => {
+    expect(matchesSearch(todo, "backend")).toBe(false);
+    expect(matchesSearch({ title: "x", description: "", tags: [] }, "y")).toBe(false);
+  });
+
+  it("faltet Umlaute wie die Anzeige", () => {
+    expect(matchesSearch({ title: "Ärzte anrufen", description: "", tags: [] }, "ärzte")).toBe(true);
+  });
+});
+
+describe("Faelligkeit", () => {
+  it("formt den lokalen Kalendertag wie due_date", () => {
+    expect(todayStr(new Date(2026, 0, 5, 23, 59))).toBe("2026-01-05");
+  });
+
+  it("unterscheidet heute, ueberfaellig und kuenftig", () => {
+    const today = "2026-11-30";
+    expect(isDueToday("2026-11-30", today)).toBe(true);
+    expect(isOverdue("2026-11-29", today)).toBe(true);
+    expect(isOverdue("2026-11-30", today)).toBe(false);
+    expect(isDueUpcoming("2026-12-01", today)).toBe(true);
+    expect(isDueToday(null, today) || isOverdue(null, today) || isDueUpcoming(null, today)).toBe(false);
+  });
+});
+
+// Dieselbe Tabelle prueft src-tauri/src/mcp/store.rs -- dort gegen den
+// SQL-Ausdruck aus completed_at.sql in einer echten SQLite. Laeuft eine Seite
+// weg, faellt ihr Test.
+type CompletedCase = {
+  before: TodoStatus;
+  before_completed_at: string | null;
+  after: TodoStatus;
+  expected: "now" | "unchanged" | null;
+};
+const COMPLETED_CASES = JSON.parse(
+  readFileSync(new NodeURL("../src-tauri/src/completed_cases.json", import.meta.url), "utf8")
+) as CompletedCase[];
+
+describe("nextCompletedAt", () => {
+  const NOW = "2026-11-30T13:05:00.000Z";
+
+  it.each(COMPLETED_CASES)(
+    "$before ($before_completed_at) -> $after ergibt $expected",
+    ({ before, before_completed_at, after, expected }) => {
+      const result = nextCompletedAt({ status: before, completed_at: before_completed_at }, after, NOW);
+      const want = expected === "now" ? NOW : expected === "unchanged" ? before_completed_at : null;
+      expect(result).toBe(want);
+    }
+  );
+
+  it("deckt jeden Status als Ziel ab", () => {
+    const targets = new Set(COMPLETED_CASES.map((c) => c.after));
+    expect([...targets].sort()).toEqual(["done", "in_progress", "todo", "waiting"]);
+  });
+});
+
+describe("fromRow mit completed_at", () => {
+  const base: TodoRow = {
+    id: 1,
+    title: "x",
+    done: 1,
+    status: "done",
+    created_at: "2026-11-01T10:00:00.000Z",
+    due_date: null,
+    category_id: null,
+    category_name: null,
+    category_color: null,
+  };
+
+  it("setzt null fuer Eintraege aus der Zeit vor der Spalte", () => {
+    expect(fromRow(base).completed_at).toBeNull();
+  });
+
+  it("uebernimmt einen gesetzten Zeitpunkt", () => {
+    expect(fromRow({ ...base, completed_at: "2026-11-30T13:05:00.000Z" }).completed_at).toBe(
+      "2026-11-30T13:05:00.000Z"
+    );
+  });
+});
+
+describe("completedDayKey", () => {
+  it("liefert den lokalen Kalendertag", () => {
+    // Aus lokalen Bestandteilen gebaut, damit der Test in jeder Zeitzone gilt.
+    const lateEvening = new Date(2026, 10, 30, 23, 30).toISOString();
+    expect(completedDayKey(lateEvening)).toBe("2026-11-30");
+    const earlyMorning = new Date(2026, 11, 1, 0, 15).toISOString();
+    expect(completedDayKey(earlyMorning)).toBe("2026-12-01");
+  });
+
+  it("liefert null ohne Zeitpunkt oder bei Unlesbarem", () => {
+    expect(completedDayKey(null)).toBeNull();
+    expect(completedDayKey("")).toBeNull();
+    expect(completedDayKey("gestern")).toBeNull();
+  });
+});
+
+describe("formatCompletedAt", () => {
+  it("schreibt Datum und Uhrzeit in lokaler Zeit", () => {
+    expect(formatCompletedAt(new Date(2026, 10, 3, 9, 5).toISOString())).toBe("03.11.2026, 09:05");
+  });
+
+  it("liefert null ohne Zeitpunkt", () => {
+    expect(formatCompletedAt(null)).toBeNull();
+    expect(formatCompletedAt("kaputt")).toBeNull();
   });
 });

@@ -148,3 +148,32 @@ function clamp(value: number, min: number, max: number): number {
   // zu kleines -- darum gewinnt die Obergrenze, wenn beide sich widersprechen.
   return Math.round(Math.min(Math.max(value, min), Math.max(min, max)));
 }
+
+/** Schalter "Erinnerung an faellige Aufgaben". Oberflaechen-Vorliebe wie der
+ *  Statusfilter: sie betrifft nur diese Installation, nicht die Daten. */
+export const DUE_REMINDER_ENABLED_KEY = "todolist.dueReminder";
+
+/** Vorgabe "an": wer die Erinnerung nicht will, schaltet sie einmal ab. Nur
+ *  der ausdrueckliche Wert "off" schaltet ab -- alles andere, auch ein
+ *  unbekannter Wert, laesst sie an. */
+export function loadDueReminderEnabled(): boolean {
+  return localStorage.getItem(DUE_REMINDER_ENABLED_KEY) !== "off";
+}
+
+export function saveDueReminderEnabled(enabled: boolean): void {
+  localStorage.setItem(DUE_REMINDER_ENABLED_KEY, enabled ? "on" : "off");
+}
+
+/** Der Kalendertag (`YYYY-MM-DD`), an dem zuletzt geprueft und gegebenenfalls
+ *  gemeldet wurde. Haelt die Erinnerung auf hoechstens eine pro Tag, auch
+ *  ueber einen Neustart der App hinweg. */
+export const DUE_REMINDER_LAST_DAY_KEY = "todolist.dueReminderLastDay";
+
+export function loadDueReminderLastDay(): string | null {
+  const stored = localStorage.getItem(DUE_REMINDER_LAST_DAY_KEY);
+  return stored !== null && /^\d{4}-\d{2}-\d{2}$/.test(stored) ? stored : null;
+}
+
+export function saveDueReminderLastDay(day: string): void {
+  localStorage.setItem(DUE_REMINDER_LAST_DAY_KEY, day);
+}

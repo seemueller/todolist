@@ -2,7 +2,7 @@ import { TimeKind, Todo, TodoStatus, TodoType, Category } from "./types";
 import { localTodoStore } from "./todoStoreLocal";
 import { sqlTodoStore } from "./todoStoreSql";
 import { isTauri } from "./sqlClient";
-import { TodoStore, TodoFieldsPatch } from "./storeTypes";
+import { TodoStore, TodoFieldsPatch, StatusResult } from "./storeTypes";
 
 function store(): TodoStore {
   return isTauri() ? sqlTodoStore : localTodoStore;
@@ -39,7 +39,7 @@ export function updateTodoFields(id: number, patch: TodoFieldsPatch): Promise<To
  * einem Schreibvorgang setzt, hat sie in der Oberflaeche keinen Aufrufer mehr
  * -- sie bleibt, damit diese Fassade den Store-Vertrag vollstaendig spiegelt.
  */
-export function updateTodoStatus(id: number, status: TodoStatus): Promise<Todo> {
+export function updateTodoStatus(id: number, status: TodoStatus): Promise<StatusResult> {
   return store().updateTodoStatus(id, status);
 }
 
@@ -51,11 +51,11 @@ export function updateTodoStatusAndOrder(
   id: number,
   status: TodoStatus,
   order: number
-): Promise<Todo> {
+): Promise<StatusResult> {
   return store().updateTodoStatusAndOrder(id, status, order);
 }
 
-export function toggleTodoDone(id: number, done: boolean): Promise<Todo> {
+export function toggleTodoDone(id: number, done: boolean): Promise<StatusResult> {
   return store().toggleTodoDone(id, done);
 }
 
