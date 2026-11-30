@@ -20,6 +20,10 @@ import {
   normalizeTag,
   normalizeTags,
   parseTags,
+  todayStr,
+  isDueToday,
+  isOverdue,
+  isDueUpcoming,
 } from "./types";
 import { readFileSync } from "node:fs";
 // Aliased wie in migrations.test.ts: jsdom ersetzt das globale URL.
@@ -529,5 +533,20 @@ describe("fromRow tags", () => {
       tags: '["frontend"]',
     });
     expect(todo.tags).toEqual(["frontend"]);
+  });
+});
+
+describe("Faelligkeit", () => {
+  it("formt den lokalen Kalendertag wie due_date", () => {
+    expect(todayStr(new Date(2026, 0, 5, 23, 59))).toBe("2026-01-05");
+  });
+
+  it("unterscheidet heute, ueberfaellig und kuenftig", () => {
+    const today = "2026-11-30";
+    expect(isDueToday("2026-11-30", today)).toBe(true);
+    expect(isOverdue("2026-11-29", today)).toBe(true);
+    expect(isOverdue("2026-11-30", today)).toBe(false);
+    expect(isDueUpcoming("2026-12-01", today)).toBe(true);
+    expect(isDueToday(null, today) || isOverdue(null, today) || isDueUpcoming(null, today)).toBe(false);
   });
 });

@@ -73,6 +73,10 @@ Beschriftung umbenennt, zieht den Test mit.
 - `src/migrations.test.ts` — guards the migration list in `src-tauri/src/lib.rs`
 - `src/migrateLocalStorage.test.ts` — the one-shot localStorage → SQLite migration
 - `src/listPrefs.test.ts` — the list view's preferences in `localStorage`
+- `src/dueReminder.test.ts` — Erinnerung an fällige Aufgaben: Auswahl, Text, „heute schon geprüft?"
+- `src/useDueReminder.test.ts` — der Takt der Erinnerung (Fake-Timer, `notify` als Stub)
+- `src/notify.test.ts` — die Schicht um `plugin-notification`: Browser, Erlaubnis, Ausfall
+- `src/ReminderSettings.test.tsx` — der Schalter im Einstellungs-Popup
 - `e2e/todolist.spec.ts` — Playwright end-to-end tests against the dev server
 - `e2e/timetracking.spec.ts` — Playwright end-to-end tests for the time tracking view
 
@@ -93,7 +97,9 @@ Interfaces aus `src/storeTypes.ts`.
 **Oberflächen-Vorlieben gehören nicht in den Store.** Was nur die Ansicht betrifft
 — der Statusfilter der Liste (`todolist.statusFilter`) und ihr Typfilter
 (`todolist.typeFilter`) — sowie die gespeicherten Tag-Filter
-(`todolist.tagFilters`) und der gewählte (`todolist.activeTagFilter`) — liegt in
+(`todolist.tagFilters`) und der gewählte (`todolist.activeTagFilter`) sowie Schalter und Tagesmerker der
+Fälligkeits-Erinnerung (`todolist.dueReminder`, `todolist.dueReminderLastDay`)
+— liegt in
 `localStorage` und wird über `src/listPrefs.ts` gelesen und geschrieben, nicht
 über `app_settings`. Sonst müsste das Store-Interface in beiden Backends wachsen
 und das Lesen asynchron werden, womit die Liste beim Start kurz im falschen
@@ -140,6 +146,14 @@ prüfen sich gegen `src-tauri/src/tag_cases.json`; wer die Regel ändert, änder
 beide Seiten und die Tabelle. `updateTodoFields` mit `tags` ist im SQL-Store
 bewusst zwei Schritte (UPDATE über das Plugin, dann der Command) — die
 Begründung steht in `storeTypes.ts`.
+
+**Fälligkeit** („heute fällig", „überfällig") entscheiden `isDueToday`/`isOverdue`
+in `types.ts` — für Liste, Brett und die Erinnerung. Die **Erinnerung**
+(`src/useDueReminder.ts`, Regeln in `src/dueReminder.ts`) schickt in Tauri über
+`tauri-plugin-notification` höchstens eine Systembenachrichtigung pro
+Kalendertag: beim Start, sonst ab 09:00. Plugin-Crate und npm-Paket stehen beide
+auf 2.4 — ab 2.5 verlangt das Plugin `tauri ^2.12`, das hebt man nur zusammen mit
+Tauri selbst.
 
 ## MCP-Server
 

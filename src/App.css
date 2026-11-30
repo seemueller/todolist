@@ -3001,6 +3001,42 @@ input[type='date'].date-empty::-webkit-datetime-edit {
   text-wrap: pretty;
 }
 
+/* Erinnerung an faellige Aufgaben ──────────────────────────────────────────
+   Steht im selben Popup ueber dem MCP-Abschnitt und folgt dessen Aufbau. Der
+   Schalter ist der Erledigt-Knopf der Liste (`IconButton variant="checkbox"`),
+   gefuellt, solange er an ist. */
+.reminder-settings {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 16px;
+  border-bottom: var(--border-thin);
+}
+
+.reminder-setting {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.reminder-setting .checkbox[aria-checked="true"] {
+  background: var(--ink);
+}
+
+.reminder-setting-label {
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.reminder-hint {
+  margin: 0;
+  font-size: 12px;
+  color: var(--ink-soft);
+  text-wrap: pretty;
+}
+
 /* Rueckgaengig-Leiste */
 .undo-bar {
   display: flex;
