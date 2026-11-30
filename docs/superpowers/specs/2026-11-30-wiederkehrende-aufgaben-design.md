@@ -20,10 +20,19 @@ der Serie, Nachholen verpasster Termine.
   gespeicherte Werte; Unbekanntes und Fehlendes (alte localStorage-Einträge)
   wird `null` — eine unbekannte Wiederholung erzeugt lieber nichts als etwas
   Falsches.
+- Spalte `todos.recurrence_anchor INTEGER NULL` (Migration 20): der **Ankertag**
+  (1–31) einer monatlichen oder jährlichen Wiederholung. Er steht nicht im
+  `Todo`-Typ, sondern bleibt in den Stores (wie `deleted_at`). Gesetzt wird er,
+  wenn eine Wiederholung gesetzt wird, und wenn sich die Fälligkeit einer
+  wiederkehrenden Aufgabe ändert — jeweils auf den Tag der Fälligkeit; mit der
+  Wiederholung geleert. Die Regel ist `nextRecurrenceAnchor` in `types.ts`,
+  gespiegelt im SQL-Store (CASE im selben UPDATE) und als
+  `recurrence::next_recurrence_anchor`. Die Folgeaufgabe erbt ihn. `NULL`
+  (Altbestand) heißt: Tag der aktuellen Fälligkeit.
 
 ## Die Regel: nächste Fälligkeit
 
-`nextDueDate(due, recurrence, today)` in `src/types.ts`, gespiegelt als
+`nextDueDate(due, recurrence, today, anchor)` in `src/types.ts`, gespiegelt als
 `recurrence::next_due_date` in `src-tauri/src/recurrence.rs`. Beide testen gegen
 `src-tauri/src/recurrence_cases.json`.
 
@@ -32,15 +41,20 @@ der Serie, Nachholen verpasster Termine.
   Verpasste Termine werden nicht nachgeholt; wer früh erledigt, bekommt den
   übernächsten Termin nicht geschenkt, sondern den nächsten.
 - `weekdays`: der nächste Tag Mo–Fr nach dem bisherigen.
-- `monthly` / `yearly`: gleicher Tag im Zielmonat; gibt es den nicht (31. im
-  April, 29. Februar), der letzte Tag des Monats. **Bei `monthly` gilt
-  zusätzlich: war der bisherige Termin der letzte Tag seines Monats, ist der
-  nächste wieder der letzte Tag** — sonst wanderte „Monatsende" nach dem
-  Februar dauerhaft auf den 28. Folge: eine am 30. angelegte Monatsaufgabe
-  landet nach Februar auf dem Monatsende (30.01. → 28.02. → 31.03. → 30.04.).
-  Bewusst hingenommen; der häufige Fall ist „Monatsende". `yearly` klemmt nur
-  (29.02.2028 → 28.02.2029 → 28.02.2030), sonst würde aus einem 28. Februar in
-  jedem Schaltjahr ein 29.
+- `monthly`: Tag = min(Ankertag, Tage im Zielmonat) — 31.01. → 28.02. → 31.03.
+  → 30.04.; ein Anker 30 bleibt am 30. (28.02. → 30.03.).
+- `yearly`: gleicher Monat, Tag = min(Ankertag, Tage) — 29.02.2028 →
+  28.02.2029 → … → 29.02.2032.
+- Ohne gültigen Anker (NULL, außerhalb 1–31) gilt der Tag der aktuellen
+  Fälligkeit. (Die frühere „Monatsende bleibt Monatsende"-Regel ist durch den
+  Anker ersetzt: sie zog 30. → 31. und brachte den 29. Februar nie zurück.)
+- Die Datumsrechnung ist Ganzzahl-Arithmetik (Hinnant) auf beiden Seiten, kein
+  `Date.UTC` — das liest die Jahre 0–99 als 19xx. Die Falltabelle hat Fälle
+  mit Jahr < 100.
+- Lässt sich kein nächster Termin rechnen (kaputte Fälligkeit), wird die
+  Aufgabe trotzdem erledigt, verliert ihre Wiederholung, und es entsteht keine
+  Folgeaufgabe — in beiden Backends gleich, kein stilles „erledigt mit
+  Wiederholung". `complete_todo` lehnt ein ungültiges `today` ab.
 - Fehlt die Fälligkeit (sollte nicht vorkommen, siehe unten), zählt `today` als
   bisheriger Termin. Eine Wiederholung geht so nie still verloren.
 - „Heute" ist das lokale Datum: in TypeScript `toDateKey(new Date())`, in Rust
@@ -55,9 +69,9 @@ ziehen (`updateTodoStatusAndOrder`), `updateTodoStatus`, MCP `update_todo` mit
 Wechselt eine Aufgabe mit Wiederholung **von nicht-erledigt nach erledigt**:
 
 1. alte Aufgabe: Status `done`, `recurrence = NULL`,
-2. neue Aufgabe: Titel, Beschreibung, Typ, Kategorie, Wiederholung übernommen;
-   Status `todo`, `board_order = 0`, `created_at` jetzt, Fälligkeit nach der
-   Regel,
+2. neue Aufgabe: Titel, Beschreibung, Typ, Kategorie, Wiederholung und
+   Ankertag übernommen; Status `todo`, `board_order = 0`, `completed_at` NULL,
+   `created_at` jetzt, Fälligkeit nach der Regel,
 3. Tags kopiert.
 
 Dass die alte Aufgabe ihre Wiederholung verliert, verhindert eine zweite
@@ -73,9 +87,9 @@ Transaktion ebenfalls aufruft. Rust-Tests decken ab: Folgeaufgabe samt Tags,
 kein Doppel, Papierkorb, und ein Fehler beim Tag-Kopieren lässt alles
 unverändert.
 
-Hinweis für den Merge mit `completed_at` (Strang B): das Setzen von
-`status = 'done'` steht im SQL-Pfad jetzt in `complete_todo_tx` (Rust) und im
-localStorage-Store in `markDone`. Dort gehört `completed_at` mit hinein.
+`completed_at` (Strang B) setzt `complete_todo_tx` in beiden UPDATEs nach
+`completed_at.sql`, der localStorage-Store in `writeStatus` nach
+`nextCompletedAt`.
 
 ## Store-Vertrag
 

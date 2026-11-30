@@ -901,4 +901,38 @@ describe("Erledigen und wiederkehrende Aufgaben im SQLite-Store", () => {
     await sqlTodoStore.listTodos();
     expect(select.mock.calls[0][0]).toContain("t.recurrence");
   });
+
+  describe("Ankertag", () => {
+    async function sqlFor(patch: Parameters<typeof sqlTodoStore.updateTodoFields>[1]) {
+      execute.mockResolvedValue({ rowsAffected: 1 });
+      select.mockResolvedValue([ROW]);
+      await sqlTodoStore.updateTodoFields(7, patch);
+      return execute.mock.calls[0] as [string, unknown[]];
+    }
+
+    it("liest ihn beim Setzen der Wiederholung aus der alten Faelligkeit", async () => {
+      const [sql] = await sqlFor({ recurrence: "monthly" });
+      expect(sql).toContain("recurrence_anchor = CAST(substr(due_date, 9, 2) AS INTEGER)");
+    });
+
+    it("nimmt den Tag der neuen Faelligkeit, wenn beides kommt", async () => {
+      const [sql, params] = await sqlFor({ recurrence: "monthly", dueDate: "2026-01-31" });
+      expect(sql).toContain("recurrence_anchor = $3");
+      expect(params).toEqual(["2026-01-31", "monthly", 31, 7]);
+    });
+
+    it("folgt einer neuen Faelligkeit nur bei wiederkehrenden Aufgaben", async () => {
+      const [sql, params] = await sqlFor({ dueDate: "2026-03-15" });
+      expect(sql).toContain(
+        "recurrence_anchor = CASE WHEN recurrence IS NOT NULL THEN $2 ELSE recurrence_anchor END"
+      );
+      expect(params).toEqual(["2026-03-15", 15, 7]);
+    });
+
+    it("leert ihn mit der Wiederholung und laesst ihn sonst in Ruhe", async () => {
+      expect((await sqlFor({ recurrence: null }))[0]).toContain("recurrence_anchor = NULL");
+      execute.mockReset();
+      expect((await sqlFor({ title: "Neu" }))[0]).not.toContain("recurrence_anchor");
+    });
+  });
 });

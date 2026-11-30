@@ -96,4 +96,10 @@ describe("sql migrations", () => {
     expect(source).toContain("add_recurrence_to_todos");
     expect(source).toContain("ALTER TABLE todos ADD COLUMN recurrence TEXT DEFAULT NULL;");
   });
+
+  it("gives todos a nullable recurrence_anchor column (migration 20)", () => {
+    expect(source).toContain("add_recurrence_anchor_to_todos");
+    expect(source).toContain("ALTER TABLE todos ADD COLUMN recurrence_anchor INTEGER DEFAULT NULL;");
+    expect(migrationVersions()).toContain(20);
+  });
 });
