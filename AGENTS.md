@@ -58,6 +58,7 @@ diese Klasse setzen, sonst schalten `1`/`2`/`3` dahinter die Ansicht um.
 - `src/timeSlots.test.ts` — unit tests for the time-tracking domain logic
 - `src/timeCsv.test.ts` — unit tests for the CSV export
 - `src/timeTodos.test.ts` — welche Aufgaben ein Zeitblock anbietet und wie eine gebuchte (auch gelöschte) Aufgabe heißt
+- `src/tauri-versions.test.ts` — npm-Pakete `@tauri-apps/*` und ihre Rust-Crates auf gleicher Minor (sonst bricht `tauri build` im Release-Workflow), genau eine Kopie von `@tauri-apps/api`
 - `src/contrast.test.ts` — readable text colour on a category colour; guards the hex values against the tokens in `App.css`
 - `src/TimeTrackingView.test.tsx` — time-tracking view (`timeDb` is mocked)
 - `src/TimeStatsModal.test.tsx` — the time-tracking breakdown per category (`timeDb` is mocked)
