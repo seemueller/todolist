@@ -54,6 +54,7 @@ describe("sqlBackupStore", () => {
           deleted_at: "2026-11-01T00:00:00.000Z",
           completed_at: "2026-10-01T00:00:00.000Z",
           recurrence: null,
+          recurrence_anchor: null,
         },
       ],
       slots: [{ date: "2026-11-30", slot: 4, category_id: 1, note: "n", todo_id: 10 }],
@@ -79,6 +80,7 @@ describe("sqlBackupStore", () => {
           deleted_at: "2026-11-01T00:00:00.000Z",
           completed_at: "2026-10-01T00:00:00.000Z",
           recurrence: null,
+          recurrence_anchor: null,
         },
       ],
       time_slots: [{ date: "2026-11-30", slot: 4, category_id: 1, note: "n", todo_id: 10 }],
@@ -113,6 +115,7 @@ describe("sqlBackupStore", () => {
       board_order: 0,
       completed_at: null,
       recurrence: null,
+      recurrence_anchor: null,
     });
   });
 

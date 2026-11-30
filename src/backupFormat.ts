@@ -19,6 +19,7 @@ import {
   categoryNameKey,
   normalizeTag,
   normalizeTags,
+  toRecurrenceAnchor,
 } from "./types";
 import { SLOTS_PER_DAY, clampTarget } from "./timeSlots";
 
@@ -62,6 +63,8 @@ export interface BackupTodo {
   completed_at: string | null;
   /** Wiederholung; nur zusammen mit `due_date`. */
   recurrence: Recurrence | null;
+  /** Ankertag 1-31 einer Wiederholung; null heisst "Tag der Faelligkeit". */
+  recurrence_anchor: number | null;
 }
 
 export interface BackupTimeSlot {
@@ -318,6 +321,13 @@ function parseTodos(root: Obj, categoryIds: Set<number>): BackupTodo[] {
     if (recurrence !== null && due_date === null) {
       fail(`${where}: eine wiederkehrende Aufgabe braucht eine Fälligkeit.`);
     }
+    // Ankertag: optional wie recurrence, sonst eine ganze Zahl 1-31.
+    const rawAnchor = (raw as Obj).recurrence_anchor;
+    const recurrence_anchor =
+      rawAnchor === undefined || rawAnchor === null ? null : toRecurrenceAnchor(rawAnchor);
+    if (rawAnchor !== undefined && rawAnchor !== null && recurrence_anchor === null) {
+      fail(`${where}: "recurrence_anchor" muss ein Tag zwischen 1 und 31 sein.`);
+    }
     const category_id = f.optionalId("category_id");
     if (category_id !== null && !categoryIds.has(category_id)) {
       fail(`${where}: verweist auf die Kategorie ${category_id}, die in der Datei fehlt.`);
@@ -336,6 +346,7 @@ function parseTodos(root: Obj, categoryIds: Set<number>): BackupTodo[] {
       deleted_at: f.nullableText("deleted_at"),
       completed_at: f.nullableText("completed_at"),
       recurrence,
+      recurrence_anchor,
     };
   });
 }

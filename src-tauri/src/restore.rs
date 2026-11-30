@@ -56,6 +56,10 @@ pub struct BackupTodo {
     /// Ab 0.23; nur zusammen mit `due_date`.
     #[serde(default)]
     pub recurrence: Option<String>,
+    /// Ankertag 1-31 der Wiederholung; fehlend oder null heisst: Tag der
+    /// Faelligkeit.
+    #[serde(default)]
+    pub recurrence_anchor: Option<i64>,
 }
 
 #[derive(Deserialize)]
@@ -153,6 +157,13 @@ fn validate(mut data: BackupData) -> Result<Prepared, String> {
                 ));
             }
         }
+        if let Some(anchor) = todo.recurrence_anchor {
+            if !(1..=31).contains(&anchor) {
+                return Err(format!(
+                    "{where_}: \"recurrence_anchor\" muss ein Tag zwischen 1 und 31 sein."
+                ));
+            }
+        }
         if !todo.board_order.is_finite() {
             return Err(format!("{where_}: \"board_order\" ist keine Zahl."));
         }
@@ -218,8 +229,8 @@ async fn write_tx(pool: &Pool<Sqlite>, prepared: &Prepared) -> Result<(), sqlx::
         sqlx::query(
             "INSERT INTO todos (id, title, description, done, status, type, created_at,
                                 due_date, category_id, board_order, deleted_at,
-                                completed_at, recurrence)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                                completed_at, recurrence, recurrence_anchor)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(todo.id)
         .bind(&todo.title)
@@ -234,6 +245,7 @@ async fn write_tx(pool: &Pool<Sqlite>, prepared: &Prepared) -> Result<(), sqlx::
         .bind(&todo.deleted_at)
         .bind(&todo.completed_at)
         .bind(&todo.recurrence)
+        .bind(todo.recurrence_anchor)
         .execute(&mut *tx)
         .await?;
         tags::replace_tags(&mut tx, todo.id, todo_tags).await?;
@@ -465,6 +477,23 @@ mod tests {
         )
         .await;
         expect_rejected(|d| d.todos[0].due_date = None, "braucht eine Faelligkeit").await;
+    }
+
+    #[tokio::test]
+    async fn the_import_carries_the_recurrence_anchor_and_checks_its_range() {
+        let pool = setup().await;
+        let mut with_anchor = data();
+        with_anchor.todos[0].recurrence_anchor = Some(31);
+        import_tx(&pool, with_anchor).await.expect("import");
+        let anchors: Vec<(i64, Option<i64>)> =
+            sqlx::query_as("SELECT id, recurrence_anchor FROM todos ORDER BY id")
+                .fetch_all(&pool)
+                .await
+                .expect("todos");
+        assert_eq!(anchors, vec![(10, Some(31)), (11, None)]);
+
+        expect_rejected(|d| d.todos[0].recurrence_anchor = Some(32), "\"recurrence_anchor\"").await;
+        expect_rejected(|d| d.todos[0].recurrence_anchor = Some(0), "\"recurrence_anchor\"").await;
     }
 
     #[tokio::test]

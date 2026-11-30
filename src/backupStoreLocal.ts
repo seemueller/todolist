@@ -11,7 +11,7 @@ import {
   loadTodos,
 } from "./todoStoreLocal";
 import { SETTINGS_KEY, SLOTS_KEY, loadAll, localTimeStore } from "./timeStoreLocal";
-import { Category } from "./types";
+import { Category, toRecurrenceAnchor } from "./types";
 import { TimeSettings, TimeSlotRecord } from "./timeTypes";
 
 function byId<T extends { id: number }>(a: T, b: T): number {
@@ -37,7 +37,13 @@ async function exportData(): Promise<BackupData> {
       board_order: t.board_order,
       deleted_at: typeof t.deleted_at === "string" ? t.deleted_at : null,
       completed_at: t.completed_at,
-      recurrence: t.recurrence,
+      // Wie im SQL-Export: eine Wiederholung ohne Faelligkeit lehnte der
+      // eigene Import ab, sie faellt darum weg -- und mit ihr der Anker.
+      recurrence: t.due_date === null ? null : t.recurrence,
+      recurrence_anchor:
+        t.due_date === null || t.recurrence === null
+          ? null
+          : toRecurrenceAnchor(t.recurrence_anchor),
     }));
   const time_slots = loadAll()
     .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : a.slot - b.slot))
@@ -77,6 +83,7 @@ function serialize(data: BackupData): [string, string][] {
       deleted_at: t.deleted_at,
       completed_at: t.completed_at,
       recurrence: t.recurrence,
+      recurrence_anchor: t.recurrence_anchor,
     };
   });
   const slots: TimeSlotRecord[] = data.time_slots.map((s) => ({ ...s }));

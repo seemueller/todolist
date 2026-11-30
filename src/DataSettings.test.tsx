@@ -27,12 +27,12 @@ function data(): BackupData {
       {
         id: 10, title: "A", description: "", status: "todo", type: "task", tags: ["mcp_token"],
         created_at: "t", due_date: null, category_id: 1, board_order: 0, deleted_at: null,
-        completed_at: null, recurrence: null,
+        completed_at: null, recurrence: null, recurrence_anchor: null,
       },
       {
         id: 11, title: "B", description: "", status: "todo", type: "task", tags: [],
         created_at: "t", due_date: null, category_id: null, board_order: 0,
-        deleted_at: "2026-11-01T00:00:00.000Z", completed_at: null, recurrence: null,
+        deleted_at: "2026-11-01T00:00:00.000Z", completed_at: null, recurrence: null, recurrence_anchor: null,
       },
     ],
     time_slots: [{ date: "2026-11-30", slot: 1, category_id: 1, note: "", todo_id: null }],
