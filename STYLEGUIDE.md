@@ -235,6 +235,19 @@ Fälligkeits-Abzeichen. Der bereits formatierte Text kommt als `children` herein
 | `overdue` | `boolean` | Termin verstrichen, Aufgabe offen. |
 | `today` | `boolean` | Termin ist heute, Aufgabe offen. |
 
+### `ChecklistBadge`
+
+Fortschritt der Checkliste in der Beschreibung, etwa „2/5", in Listenzeile und
+Brett-Karte. Rechnet selbst über `checklistProgress` aus `src/markdown.ts` und
+rendert nichts, wenn die Beschreibung keine Checkboxen hat. Fläche
+`--surface-muted`, vollständig erledigt `--success`; `role="img"` mit
+`aria-label` „2 von 5 Punkten erledigt".
+
+| Prop | Typ | Bedeutung |
+|---|---|---|
+| `description` | `string` | Die Beschreibung als Markdown-Quelltext. |
+| `variant` | `"list" \| "kanban"` | Größe je nach Umgebung. |
+
 ### `CategoryBadge`
 
 Kategoriename auf eingefärbtem Grund, inklusive Ersatzfarbe.
@@ -376,6 +389,7 @@ Modell geschrieben, und was der Parser nicht kennt, bleibt sichtbarer Text.
 |---|---|---|
 | `text` | `string` | Der Quelltext. Leer heißt: nichts rendern; den Leerzustand zeigt der Aufrufer. |
 | `className` | `string` | Ergänzt die Klasse `.markdown`. |
+| `onToggleTask` | `(index: number) => void` | Optional. Macht die Haken einer Checkliste zu `<button role="checkbox">` (Name: Text des Punktes) und meldet den Index in Lesereihenfolge — passend zu `toggleChecklistItem`. Der Klick geht nicht an die Fläche dahinter. Ohne die Prop bleiben die Haken reine Anzeige (`role="img"`). |
 
 Unterstützt sind Überschriften (drei Ebenen, gerendert als `h3`–`h5`, weil im
 Fenster schon eine `h2` steht), Absätze mit Zeilenumbruch, Aufzählung,
@@ -388,7 +402,8 @@ Rendern den Stack wirft; was der Deckel abschneidet, bleibt als Text stehen.
 
 Die Regeln in `App.css` greifen unter `.markdown` auf Elementnamen zu; der
 Baustein erfindet nur zwei Klassen, `.markdown-tasks` und `.markdown-check` für
-die Checkliste, deren Haken den Aufzählungspunkt ersetzt.
+die Checkliste, deren Haken den Aufzählungspunkt ersetzt. Der anklickbare Haken
+bleibt sichtbar 16 px groß; seine Klickfläche wächst über `::before` auf 32 px.
 
 ```tsx
 <Markdown text={description} />

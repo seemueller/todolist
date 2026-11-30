@@ -846,6 +846,35 @@ input[type='date'].date-empty::-webkit-datetime-edit {
   color: var(--ink-faint);
 }
 
+/* Fortschritt der Checkliste ("2/5"). Ziffern in Tabellenbreite, damit die
+   Breite beim Abhaken nicht springt; erledigt in --success wie der Haken. */
+.checklist-badge {
+  flex-shrink: 0;
+  padding: 5px 10px;
+  border: var(--border-thin);
+  border-radius: var(--radius-sm);
+  background: var(--surface-muted);
+  color: var(--ink);
+  font-size: 11.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.checklist-badge--kanban {
+  padding: 3px 8px;
+  font-size: 10.5px;
+}
+
+.checklist-badge--complete {
+  background: var(--success);
+}
+
+.done .checklist-badge {
+  border-color: var(--ink-ghost);
+  background: transparent;
+  color: var(--ink-faint);
+}
+
 .category-badge {
   flex-shrink: 0;
   padding: 5px 10px;
@@ -1544,6 +1573,25 @@ input[type='date'].date-empty::-webkit-datetime-edit {
 
 .markdown-check.checked {
   background: var(--success);
+}
+
+/* Anklickbarer Haken im Detailfenster. Sichtbar bleibt er 16 px gross, die
+   Klickflaeche waechst ueber ::before auf 32 px. */
+button.markdown-check {
+  position: relative;
+  padding: 0;
+  cursor: pointer;
+  transition: background var(--transition-fast);
+}
+
+button.markdown-check::before {
+  content: "";
+  position: absolute;
+  inset: -8px;
+}
+
+button.markdown-check:not(.checked):hover {
+  background: var(--highlight);
 }
 
 .markdown code {

@@ -66,8 +66,10 @@ const VIEW_OPTIONS: { mode: ViewMode; label: string; Icon: typeof ListViewIcon }
   { mode: "kanban", label: "Brett", Icon: BoardViewIcon },
   { mode: "time", label: "Zeit", Icon: ClockViewIcon },
 ];
+import { descriptionPreview } from "./markdown";
 import {
   BoardViewIcon,
+  ChecklistBadge,
   CategoryBadge,
   CATEGORY_BADGE_FALLBACK,
   CategorySelect,
@@ -1085,6 +1087,8 @@ function App({ migrationError = null }: AppProps) {
                   </DueDateBadge>
                 )}
 
+                <ChecklistBadge description={todo.description} />
+
                 <TypeBadge type={todo.type} />
 
                 {todo.tags.length > 0 && (
@@ -1272,17 +1276,18 @@ function App({ migrationError = null }: AppProps) {
                         >
                           <span className="kanban-card-title">{todo.title}</span>
 
-                          {/* Der Umbruch wird fuer die Vorschau zum Leerzeichen, damit
-                              -webkit-line-clamp zwei Zeilen Text zeigt statt zwei Zeilen
-                              bis zum ersten Umbruch. */}
+                          {/* Die Vorschau ist eine Zeile ohne Markdown-Marker (Liste, Haken,
+                              Ueberschrift): so zeigt -webkit-line-clamp zwei Zeilen Text statt
+                              zwei Zeilen bis zum ersten Umbruch oder lauter "- [ ]". */}
                           {todo.description && (
                             <p className="kanban-card-description">
-                              {todo.description.replace(/\s*\n+\s*/g, " ")}
+                              {descriptionPreview(todo.description)}
                             </p>
                           )}
 
                           <div className="kanban-card-meta">
                             <TypeBadge variant="kanban" type={todo.type} />
+                            <ChecklistBadge variant="kanban" description={todo.description} />
                             {todo.due_date && (
                               <DueDateBadge variant="kanban" overdue={overdue} today={today && !todo.done}>
                                 {formatDate(todo.due_date)}

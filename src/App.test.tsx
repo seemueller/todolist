@@ -540,6 +540,20 @@ describe("App", () => {
     expect(screen.getAllByLabelText("Hat eine Beschreibung")).toHaveLength(1);
   });
 
+  it("zeigt den Fortschritt einer Checkliste in der Zeile", async () => {
+    vi.mocked(db.listTodos).mockResolvedValue([
+      makeTodo({ id: 7, title: "Einkauf", description: "- [x] Milch\n- [ ] Brot\n- [ ] Eier" }),
+      makeTodo({ id: 8, title: "Ohne Liste", description: "nur Text" }),
+    ]);
+
+    render(<App />);
+    await waitFor(() => expect(screen.getByText("Einkauf")).toBeInTheDocument());
+
+    const badges = screen.getAllByRole("img", { name: /Punkten erledigt/ });
+    expect(badges).toHaveLength(1);
+    expect(badges[0]).toHaveTextContent("1/3");
+  });
+
   it("opens the detail modal on a double click on the kanban card", async () => {
     vi.mocked(db.listTodos).mockResolvedValue([makeTodo({ id: 7, title: "Testaufgabe" })]);
 

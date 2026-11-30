@@ -59,8 +59,9 @@ Beschriftung umbenennt, zieht den Test mit.
 - `src/TagInput.test.tsx` — die Tag-Eingabe des Detailfensters
 - `src/TagFilterEditor.test.tsx` — der Editor für Tag-Filter
 - `src/tagFilter.test.ts` — Tag-Filter: Regeln, Verknüpfung, Lesen aus `localStorage`
-- `src/markdown.test.ts` — the markdown parser for the description (blocks and inline)
-- `src/ui/Markdown.test.tsx` — the renderer: elements, not HTML — raw markup stays text
+- `src/markdown.test.ts` — the markdown parser for the description (blocks and inline), Checklisten (`checklistProgress`, `toggleChecklistItem` — `- [ ]` im Codeblock zählt nicht) und `descriptionPreview` für die Brett-Karte
+- `src/ui/Markdown.test.tsx` — the renderer: elements, not HTML — raw markup stays text; anklickbare Haken mit `onToggleTask`
+- `src/ui/ChecklistBadge.test.tsx` — der Fortschritt „2/5" in Zeile und Karte
 - `src/ui/TypeBadge.test.tsx` — das Badge des Aufgabentyps: Farbklasse statt Inline-Style
 - `src/ui/TypeSelect.test.tsx` — das Auswahlfeld des Aufgabentyps
 - `src/ui/TagChip.test.tsx` — das Tag-Etikett
@@ -181,7 +182,9 @@ Weglassen, `null` und `""` lassen sie unverändert — dieselbe Regel wie bei
 Fälligkeit (`clear_due_date`) und Kategorie (`clear_category`). Ein Feld zugleich
 zu setzen und zu leeren ist ein Tool-Fehler. Der Grund ist Issue #35: `null` als
 Löschbefehl hat Aufgaben die Kategorie und die Fälligkeit gekostet, weil ein
-Modell sein Parameterobjekt vollständig ausfüllt.
+Modell sein Parameterobjekt vollständig ausfüllt. Checklisten (`- [ ]`/`- [x]`)
+sind darin gewöhnlicher Text: wer über MCP einen Punkt abhakt, schreibt die
+Beschreibung mit `[x]` neu — ein eigenes Tool dafür gibt es nicht.
 
 Eine Aufgabe trägt außerdem einen **Typ**: `bug`, `task` oder `story`, Vorgabe
 `task`. `add_todo` nimmt ihn optional, `update_todo` ändert ihn nur, wenn er

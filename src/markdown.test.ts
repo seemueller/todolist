@@ -1,5 +1,12 @@
 import { describe, it, expect } from "vitest";
-import { parseInline, parseMarkdown } from "./markdown";
+import {
+  checklistItems,
+  checklistProgress,
+  descriptionPreview,
+  parseInline,
+  parseMarkdown,
+  toggleChecklistItem,
+} from "./markdown";
 import type { Block, Inline } from "./markdown";
 
 /** Text aller Textstuecke, ohne Struktur -- fuer Zusicherungen, bei denen nur
@@ -271,5 +278,104 @@ describe("parseInline", () => {
     expect(parseInline("<img src=x onerror=alert(1)>")).toEqual([
       { kind: "text", text: "<img src=x onerror=alert(1)>" },
     ]);
+  });
+});
+
+describe("checklistItems", () => {
+  it("erkennt -, * und + mit [ ], [x] und [X]", () => {
+    const items = checklistItems("- [ ] a\n* [x] b\n+ [X] c\n- kein Punkt");
+    expect(items.map((i) => i.checked)).toEqual([false, true, true]);
+    expect(items.map((i) => i.line)).toEqual([0, 1, 2]);
+  });
+
+  it("findet Punkte in Zitaten mit ihrer Quellzeile", () => {
+    const items = checklistItems("Text\n\n> Zitat\n> - [ ] innen\n\n- [x] aussen");
+    expect(items.map((i) => [i.checked, i.line])).toEqual([
+      [false, 3],
+      [true, 5],
+    ]);
+  });
+
+  it("zaehlt nichts in einem Codeblock", () => {
+    expect(checklistItems("```\n- [ ] kein Punkt\n```\n- [ ] Punkt")).toHaveLength(1);
+  });
+});
+
+describe("checklistProgress", () => {
+  it("zaehlt erledigte und alle Punkte", () => {
+    expect(checklistProgress("- [x] a\n- [ ] b\n- [X] c\n- [ ] d\n- [ ] e")).toEqual({
+      done: 2,
+      total: 5,
+    });
+  });
+
+  it("liefert null ohne Checkboxen", () => {
+    expect(checklistProgress("")).toBeNull();
+    expect(checklistProgress("- nur eine Liste")).toBeNull();
+    expect(checklistProgress("Text mit [x] mittendrin")).toBeNull();
+  });
+
+  it("liefert null, wenn die Checkboxen nur im Codeblock stehen", () => {
+    expect(checklistProgress("~~~\n- [ ] a\n- [x] b\n~~~")).toBeNull();
+  });
+});
+
+describe("toggleChecklistItem", () => {
+  it("hakt den n-ten Punkt an und wieder ab", () => {
+    const source = "- [ ] a\n- [ ] b\n- [x] c";
+    const once = toggleChecklistItem(source, 1);
+    expect(once).toBe("- [ ] a\n- [x] b\n- [x] c");
+    expect(toggleChecklistItem(once, 1)).toBe(source);
+  });
+
+  it("macht aus [X] ein [ ]", () => {
+    expect(toggleChecklistItem("* [X] gross", 0)).toBe("* [ ] gross");
+  });
+
+  it("ueberspringt Punkte im Codeblock beim Zaehlen", () => {
+    const source = "```\n- [ ] Beispiel\n```\n- [ ] echt";
+    expect(toggleChecklistItem(source, 0)).toBe("```\n- [ ] Beispiel\n```\n- [x] echt");
+  });
+
+  it("schaltet einen Punkt im Zitat um", () => {
+    expect(toggleChecklistItem("> - [ ] innen", 0)).toBe("> - [x] innen");
+    expect(toggleChecklistItem("> > 1. [x] tief", 0)).toBe("> > 1. [ ] tief");
+  });
+
+  it("behaelt Windows-Zeilenenden und den uebrigen Text", () => {
+    const source = "Kopf\r\n\r\n- [ ] a [ ] b\r\n- [ ] c";
+    expect(toggleChecklistItem(source, 1)).toBe("Kopf\r\n\r\n- [ ] a [ ] b\r\n- [x] c");
+    expect(toggleChecklistItem(source, 0)).toBe("Kopf\r\n\r\n- [x] a [ ] b\r\n- [ ] c");
+  });
+
+  it("zaehlt ueber mehrere Listen hinweg", () => {
+    const source = "- [ ] a\n\nZwischentext\n\n1. [ ] b";
+    expect(toggleChecklistItem(source, 1)).toBe("- [ ] a\n\nZwischentext\n\n1. [x] b");
+  });
+
+  it("laesst die Quelle bei einem Index ohne Punkt unveraendert", () => {
+    const source = "- [ ] a";
+    expect(toggleChecklistItem(source, 1)).toBe(source);
+    expect(toggleChecklistItem(source, -1)).toBe(source);
+    expect(toggleChecklistItem(source, 0.5)).toBe(source);
+    expect(toggleChecklistItem("ohne Liste", 0)).toBe("ohne Liste");
+  });
+});
+
+describe("descriptionPreview", () => {
+  it("nimmt Listen- und Hakenmarker aus der Vorschau", () => {
+    expect(descriptionPreview("Einkauf:\n- [ ] Milch\n- [x] Brot\n* Eier")).toBe(
+      "Einkauf: Milch Brot Eier",
+    );
+  });
+
+  it("nimmt Ueberschriften, Zitate und Code-Zaeune heraus", () => {
+    expect(descriptionPreview("## Kontext\n> zitiert\n```\ncode\n```\n\n1. eins")).toBe(
+      "Kontext zitiert code eins",
+    );
+  });
+
+  it("laesst gewoehnlichen Text stehen", () => {
+    expect(descriptionPreview("Erste Zeile\n\n  zweite Zeile  ")).toBe("Erste Zeile zweite Zeile");
   });
 });

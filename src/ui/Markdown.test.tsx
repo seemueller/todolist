@@ -1,5 +1,5 @@
-import { describe, it, expect } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { describe, it, expect, vi } from "vitest";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { Markdown } from "./Markdown";
 
 describe("Markdown", () => {
@@ -18,6 +18,39 @@ describe("Markdown", () => {
 
     expect(screen.getByRole("img", { name: "erledigt" })).toBeInTheDocument();
     expect(screen.getByRole("img", { name: "offen" })).toBeInTheDocument();
+  });
+
+  it("macht die Haken mit onToggleTask zu Checkboxen und meldet den Index", () => {
+    const onToggleTask = vi.fn();
+    render(
+      <Markdown
+        text={"```\n- [ ] Beispiel\n```\n- [ ] **Milch** kaufen\n\n> - [x] Brot"}
+        onToggleTask={onToggleTask}
+      />,
+    );
+
+    const milch = screen.getByRole("checkbox", { name: "Milch kaufen" });
+    const brot = screen.getByRole("checkbox", { name: "Brot" });
+    expect(milch).toHaveAttribute("aria-checked", "false");
+    expect(brot).toHaveAttribute("aria-checked", "true");
+    // Der Codeblock bleibt Text -- nur zwei Checkboxen.
+    expect(screen.getAllByRole("checkbox")).toHaveLength(2);
+
+    fireEvent.click(brot);
+    expect(onToggleTask).toHaveBeenCalledWith(1);
+    fireEvent.click(milch);
+    expect(onToggleTask).toHaveBeenLastCalledWith(0);
+  });
+
+  it("laesst den Klick auf den Haken nicht zur Flaeche dahinter durch", () => {
+    const outer = vi.fn();
+    render(
+      <div onClick={outer}>
+        <Markdown text="- [ ] a" onToggleTask={() => {}} />
+      </div>,
+    );
+    fireEvent.click(screen.getByRole("checkbox", { name: "a" }));
+    expect(outer).not.toHaveBeenCalled();
   });
 
   it("verlinkt nur erlaubte Schemata", () => {
