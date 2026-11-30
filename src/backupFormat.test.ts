@@ -31,6 +31,8 @@ function sample(): BackupData {
         category_id: 1,
         board_order: 1.5,
         deleted_at: null,
+        completed_at: null,
+        recurrence: "weekly",
       },
       {
         id: 11,
@@ -44,12 +46,14 @@ function sample(): BackupData {
         category_id: null,
         board_order: 0,
         deleted_at: "2026-11-01T10:00:00.000Z",
+        completed_at: "2026-10-31T09:00:00.000Z",
+        recurrence: null,
       },
     ],
     time_slots: [
-      { date: "2026-11-30", slot: 32, category_id: 1, note: "Call" },
-      // Zeigt auf eine geloeschte Kategorie -- erlaubt.
-      { date: "2026-11-30", slot: 33, category_id: 99, note: "" },
+      { date: "2026-11-30", slot: 32, category_id: 1, note: "Call", todo_id: 10 },
+      // Zeigt auf eine geloeschte Kategorie und eine geloeschte Aufgabe -- erlaubt.
+      { date: "2026-11-30", slot: 33, category_id: 99, note: "", todo_id: 777 },
     ],
     time_settings: { target_slots_per_day: 30, show_weekend: true },
   };
@@ -103,9 +107,9 @@ describe("parseBackup", () => {
   it("ignoriert unbekannte Felder auf jeder Ebene", () => {
     const raw = rawFile();
     raw.kommt_spaeter = { x: 1 };
-    (raw.todos as Record<string, unknown>[])[0].completed_at = "2026-11-30T00:00:00Z";
-    (raw.todos as Record<string, unknown>[])[0].recurrence = { every: "week" };
-    (raw.time_slots as Record<string, unknown>[])[0].todo_id = 10;
+    (raw.todos as Record<string, unknown>[])[0].noch_unbekannt = "2026-11-30T00:00:00Z";
+    (raw.todos as Record<string, unknown>[])[0].kuenftig = { every: "week" };
+    (raw.time_slots as Record<string, unknown>[])[0].kommt_auch = 10;
     (raw.categories as Record<string, unknown>[])[0].icon = "stern";
     expect(parseBackup(JSON.stringify(raw))).toEqual(sample());
   });
@@ -119,6 +123,9 @@ describe("parseBackup", () => {
     delete todo.board_order;
     delete todo.deleted_at;
     delete todo.due_date;
+    delete todo.completed_at;
+    delete todo.recurrence;
+    delete (raw.time_slots as Record<string, unknown>[])[0].todo_id;
     delete (raw.categories as Record<string, unknown>[])[0].time_kind;
     delete (raw.time_slots as Record<string, unknown>[])[0].note;
     delete raw.time_settings;
@@ -130,7 +137,10 @@ describe("parseBackup", () => {
       board_order: 0,
       deleted_at: null,
       due_date: null,
+      completed_at: null,
+      recurrence: null,
     });
+    expect(data.time_slots[0].todo_id).toBeNull();
     expect(data.categories[0].time_kind).toBe("internal");
     expect(data.time_slots[0].note).toBe("");
     expect(data.time_settings).toEqual({ target_slots_per_day: 32, show_weekend: false });
@@ -143,6 +153,30 @@ describe("parseBackup", () => {
     const data = parseBackup(JSON.stringify(raw));
     expect(data.todos[0].tags).toEqual(["kunde-a", "wichtig"]);
     expect(data.categories[0].name).toBe("Kunde");
+  });
+
+  it("liest einen Export aus 0.22 ohne completed_at, recurrence und todo_id", () => {
+    const raw = rawFile();
+    for (const todo of raw.todos as Record<string, unknown>[]) {
+      delete todo.completed_at;
+      delete todo.recurrence;
+    }
+    for (const slot of raw.time_slots as Record<string, unknown>[]) delete slot.todo_id;
+    const data = parseBackup(JSON.stringify(raw));
+    expect(data.todos.map((t) => [t.completed_at, t.recurrence])).toEqual([
+      [null, null],
+      [null, null],
+    ]);
+    expect(data.time_slots.map((s) => s.todo_id)).toEqual([null, null]);
+  });
+
+  it("lehnt eine unbekannte Wiederholung und eine ohne Faelligkeit ab", () => {
+    const a = rawFile();
+    (a.todos as Record<string, unknown>[])[0].recurrence = "hourly";
+    expectError(JSON.stringify(a), /Aufgabe 1: "recurrence" ist "hourly"; erlaubt sind daily/);
+    const b = rawFile();
+    (b.todos as Record<string, unknown>[])[0].due_date = null;
+    expectError(JSON.stringify(b), /Aufgabe 1: eine wiederkehrende Aufgabe braucht eine Fälligkeit/);
   });
 
   it("lehnt kaputtes JSON ab", () => {

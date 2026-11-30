@@ -8,6 +8,8 @@
 // `import_backup` (src-tauri/src/restore.rs).
 
 import {
+  Recurrence,
+  RECURRENCES,
   TimeKind,
   TodoStatus,
   TodoType,
@@ -56,6 +58,10 @@ export interface BackupTodo {
   board_order: number;
   /** Gesetzt heisst: liegt im Papierkorb, seit diesem Zeitpunkt. */
   deleted_at: string | null;
+  /** Wann die Aufgabe zuletzt nach "done" ging (UTC-ISO), sonst null. */
+  completed_at: string | null;
+  /** Wiederholung; nur zusammen mit `due_date`. */
+  recurrence: Recurrence | null;
 }
 
 export interface BackupTimeSlot {
@@ -64,6 +70,9 @@ export interface BackupTimeSlot {
   /** Darf auf eine geloeschte Kategorie zeigen -- das Datenmodell erlaubt das. */
   category_id: number;
   note: string;
+  /** Die Aufgabe, auf die gebucht wurde. Darf auf eine geloeschte zeigen --
+   *  eine Buchung ueberlebt ihre Aufgabe, wie in der Datenbank. */
+  todo_id: number | null;
 }
 
 export interface BackupTimeSettings {
@@ -299,6 +308,16 @@ function parseTodos(root: Obj, categoryIds: Set<number>): BackupTodo[] {
     if (due_date !== null && !isDateKey(due_date)) {
       fail(`${where}: Fälligkeit ${quoted(due_date)} ist kein Datum im Format JJJJ-MM-TT.`);
     }
+    // Neue Felder sind optional (Vorgabe null), damit Exporte aus 0.22
+    // lesbar bleiben. Anders als `toRecurrence` kein stilles null fuer einen
+    // unbekannten Wert.
+    const recurrence =
+      (raw as Obj).recurrence === undefined || (raw as Obj).recurrence === null
+        ? null
+        : f.oneOf("recurrence", RECURRENCES, undefined);
+    if (recurrence !== null && due_date === null) {
+      fail(`${where}: eine wiederkehrende Aufgabe braucht eine Fälligkeit.`);
+    }
     const category_id = f.optionalId("category_id");
     if (category_id !== null && !categoryIds.has(category_id)) {
       fail(`${where}: verweist auf die Kategorie ${category_id}, die in der Datei fehlt.`);
@@ -315,6 +334,8 @@ function parseTodos(root: Obj, categoryIds: Set<number>): BackupTodo[] {
       category_id,
       board_order: f.number("board_order", 0),
       deleted_at: f.nullableText("deleted_at"),
+      completed_at: f.nullableText("completed_at"),
+      recurrence,
     };
   });
 }
@@ -333,7 +354,13 @@ function parseTimeSlots(root: Obj): BackupTimeSlot[] {
     const key = `${date}#${slot}`;
     if (seen.has(key)) fail(`${where}: ${date}, Viertelstunde ${slot} ist doppelt gebucht.`);
     seen.add(key);
-    return { date, slot, category_id: f.id("category_id"), note: f.optionalText("note", "") };
+    return {
+      date,
+      slot,
+      category_id: f.id("category_id"),
+      note: f.optionalText("note", ""),
+      todo_id: f.optionalId("todo_id"),
+    };
   });
 }
 

@@ -36,10 +36,12 @@ async function exportData(): Promise<BackupData> {
       category_id: t.category_id,
       board_order: t.board_order,
       deleted_at: typeof t.deleted_at === "string" ? t.deleted_at : null,
+      completed_at: t.completed_at,
+      recurrence: t.recurrence,
     }));
   const time_slots = loadAll()
     .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : a.slot - b.slot))
-    .map(({ date, slot, category_id, note }) => ({ date, slot, category_id, note }));
+    .map(({ date, slot, category_id, note, todo_id }) => ({ date, slot, category_id, note, todo_id }));
   const settings = await localTimeStore.getSettings();
   return {
     categories,
@@ -73,6 +75,8 @@ function serialize(data: BackupData): [string, string][] {
       category_color: category?.color ?? null,
       board_order: t.board_order,
       deleted_at: t.deleted_at,
+      completed_at: t.completed_at,
+      recurrence: t.recurrence,
     };
   });
   const slots: TimeSlotRecord[] = data.time_slots.map((s) => ({ ...s }));

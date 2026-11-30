@@ -11,7 +11,14 @@ import { BackupData, localStampKey } from "./backupFormat";
 import { getDb } from "./sqlClient";
 import { BackupStore } from "./storeTypes";
 import { sqlTimeStore } from "./timeStoreSql";
-import { CategoryRow, parseTags, toTimeKind, toTodoType, TodoStatus } from "./types";
+import {
+  CategoryRow,
+  parseTags,
+  toRecurrence,
+  toTimeKind,
+  toTodoType,
+  TodoStatus,
+} from "./types";
 
 interface TodoExportRow {
   id: number;
@@ -25,6 +32,8 @@ interface TodoExportRow {
   category_id: number | null;
   board_order: number | null;
   deleted_at: string | null;
+  completed_at: string | null;
+  recurrence: string | null;
 }
 
 interface SlotExportRow {
@@ -32,6 +41,7 @@ interface SlotExportRow {
   slot: number;
   category_id: number;
   note: string | null;
+  todo_id: number | null;
 }
 
 async function exportData(): Promise<BackupData> {
@@ -43,12 +53,12 @@ async function exportData(): Promise<BackupData> {
     // Ohne Filter auf deleted_at: der Papierkorb gehoert dazu.
     db.select<TodoExportRow[]>(
       `SELECT t.id, t.title, t.description, t.status, t.type, t.created_at,
-              t.due_date, t.category_id, t.board_order, t.deleted_at,
+              t.due_date, t.category_id, t.board_order, t.deleted_at, t.completed_at, t.recurrence,
               (SELECT json_group_array(tt.name) FROM todo_tags tt WHERE tt.todo_id = t.id) AS tags
        FROM todos t ORDER BY t.id`
     ),
     db.select<SlotExportRow[]>(
-      "SELECT date, slot, category_id, note FROM time_slots ORDER BY date, slot"
+      "SELECT date, slot, category_id, note, todo_id FROM time_slots ORDER BY date, slot"
     ),
     sqlTimeStore.getSettings(),
   ]);
@@ -75,12 +85,17 @@ async function exportData(): Promise<BackupData> {
       category_id: t.category_id,
       board_order: t.board_order ?? 0,
       deleted_at: t.deleted_at,
+      completed_at: t.completed_at ?? null,
+      // Wie beim Lesen in der App: unbekannt wird null. Eine Wiederholung
+      // ohne Faelligkeit faellt ebenso weg -- der eigene Import lehnte sie ab.
+      recurrence: t.due_date === null ? null : toRecurrence(t.recurrence),
     })),
     time_slots: slots.map((s) => ({
       date: s.date,
       slot: s.slot,
       category_id: s.category_id,
       note: s.note ?? "",
+      todo_id: s.todo_id ?? null,
     })),
     time_settings: {
       target_slots_per_day: settings.targetSlotsPerDay,

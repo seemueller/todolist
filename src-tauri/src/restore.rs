@@ -50,6 +50,12 @@ pub struct BackupTodo {
     #[serde(default)]
     pub board_order: f64,
     pub deleted_at: Option<String>,
+    /// Ab 0.23; in aelteren Dateien fehlend, dann `NULL`.
+    #[serde(default)]
+    pub completed_at: Option<String>,
+    /// Ab 0.23; nur zusammen mit `due_date`.
+    #[serde(default)]
+    pub recurrence: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -59,6 +65,10 @@ pub struct BackupTimeSlot {
     pub category_id: i64,
     #[serde(default)]
     pub note: String,
+    /// Ab 0.23. Muss auf keine vorhandene Aufgabe zeigen: eine Buchung
+    /// ueberlebt ihre Aufgabe, wie in der Datenbank (kein Fremdschluessel).
+    #[serde(default)]
+    pub todo_id: Option<i64>,
 }
 
 #[derive(Deserialize)]
@@ -135,6 +145,14 @@ fn validate(mut data: BackupData) -> Result<Prepared, String> {
                 ));
             }
         }
+        if let Some(recurrence) = &todo.recurrence {
+            one_of(&where_, "recurrence", recurrence, &crate::recurrence::RECURRENCES)?;
+            if todo.due_date.is_none() {
+                return Err(format!(
+                    "{where_}: eine wiederkehrende Aufgabe braucht eine Faelligkeit."
+                ));
+            }
+        }
         if !todo.board_order.is_finite() {
             return Err(format!("{where_}: \"board_order\" ist keine Zahl."));
         }
@@ -199,8 +217,9 @@ async fn write_tx(pool: &Pool<Sqlite>, prepared: &Prepared) -> Result<(), sqlx::
     for (todo, todo_tags) in data.todos.iter().zip(&prepared.todo_tags) {
         sqlx::query(
             "INSERT INTO todos (id, title, description, done, status, type, created_at,
-                                due_date, category_id, board_order, deleted_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                                due_date, category_id, board_order, deleted_at,
+                                completed_at, recurrence)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(todo.id)
         .bind(&todo.title)
@@ -213,17 +232,22 @@ async fn write_tx(pool: &Pool<Sqlite>, prepared: &Prepared) -> Result<(), sqlx::
         .bind(todo.category_id)
         .bind(todo.board_order)
         .bind(&todo.deleted_at)
+        .bind(&todo.completed_at)
+        .bind(&todo.recurrence)
         .execute(&mut *tx)
         .await?;
         tags::replace_tags(&mut tx, todo.id, todo_tags).await?;
     }
 
     for slot in &data.time_slots {
-        sqlx::query("INSERT INTO time_slots (date, slot, category_id, note) VALUES (?, ?, ?, ?)")
+        sqlx::query(
+            "INSERT INTO time_slots (date, slot, category_id, note, todo_id) VALUES (?, ?, ?, ?, ?)",
+        )
             .bind(&slot.date)
             .bind(slot.slot)
             .bind(slot.category_id)
             .bind(&slot.note)
+            .bind(slot.todo_id)
             .execute(&mut *tx)
             .await?;
     }
@@ -309,14 +333,16 @@ mod tests {
                 { "id": 10, "title": "Offen", "description": "a\nb", "status": "in_progress",
                   "type": "story", "tags": ["Kunde A", "wichtig"], "created_at": "t1",
                   "due_date": "2026-12-24", "category_id": 1, "board_order": 1.5,
-                  "deleted_at": null, "completed_at": "unbekannt" },
+                  "deleted_at": null, "completed_at": null, "recurrence": "weekly",
+                  "kommt_spaeter": "unbekannt" },
                 { "id": 11, "title": "Weg", "description": "", "status": "done", "type": "bug",
                   "tags": [], "created_at": "t2", "due_date": null, "category_id": null,
-                  "board_order": 0, "deleted_at": "2026-11-01T10:00:00.000Z" }
+                  "board_order": 0, "deleted_at": "2026-11-01T10:00:00.000Z",
+                  "completed_at": "2026-10-31T09:00:00.000Z" }
             ],
             "time_slots": [
                 { "date": "2026-11-30", "slot": 32, "category_id": 1, "note": "Call", "todo_id": 10 },
-                { "date": "2026-11-30", "slot": 33, "category_id": 99, "note": "" }
+                { "date": "2026-11-30", "slot": 33, "category_id": 99, "note": "", "todo_id": 777 }
             ],
             "time_settings": { "target_slots_per_day": 30, "show_weekend": false }
         }))
@@ -405,6 +431,43 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_import_carries_completed_at_recurrence_and_todo_id() {
+        let pool = setup().await;
+
+        import_tx(&pool, data()).await.expect("import");
+
+        let todos: Vec<(i64, Option<String>, Option<String>)> =
+            sqlx::query_as("SELECT id, completed_at, recurrence FROM todos ORDER BY id")
+                .fetch_all(&pool)
+                .await
+                .expect("todos");
+        assert_eq!(
+            todos,
+            vec![
+                (10, None, Some("weekly".into())),
+                (11, Some("2026-10-31T09:00:00.000Z".into()), None),
+            ]
+        );
+        // 777 gibt es nicht -- die Buchung ueberlebt ihre Aufgabe.
+        let slots: Vec<(i64, Option<i64>)> =
+            sqlx::query_as("SELECT slot, todo_id FROM time_slots ORDER BY slot")
+                .fetch_all(&pool)
+                .await
+                .expect("slots");
+        assert_eq!(slots, vec![(32, Some(10)), (33, Some(777))]);
+    }
+
+    #[tokio::test]
+    async fn an_unknown_recurrence_or_one_without_due_date_is_rejected() {
+        expect_rejected(
+            |d| d.todos[0].recurrence = Some("hourly".into()),
+            "\"recurrence\"",
+        )
+        .await;
+        expect_rejected(|d| d.todos[0].due_date = None, "braucht eine Faelligkeit").await;
+    }
+
+    #[tokio::test]
     async fn a_failure_mid_write_leaves_everything_unchanged() {
         let pool = setup().await;
         let before = snapshot(&pool).await;
@@ -484,5 +547,8 @@ mod tests {
         assert!(data.todos[0].tags.is_empty());
         assert_eq!(data.todos[0].due_date, None);
         assert_eq!(data.time_slots[0].note, "");
+        assert_eq!(data.todos[0].completed_at, None);
+        assert_eq!(data.todos[0].recurrence, None);
+        assert_eq!(data.time_slots[0].todo_id, None);
     }
 }

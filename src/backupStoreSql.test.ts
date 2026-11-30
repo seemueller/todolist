@@ -52,9 +52,11 @@ describe("sqlBackupStore", () => {
           category_id: 1,
           board_order: 1.5,
           deleted_at: "2026-11-01T00:00:00.000Z",
+          completed_at: "2026-10-01T00:00:00.000Z",
+          recurrence: null,
         },
       ],
-      slots: [{ date: "2026-11-30", slot: 4, category_id: 1, note: "n" }],
+      slots: [{ date: "2026-11-30", slot: 4, category_id: 1, note: "n", todo_id: 10 }],
       settings: [{ target_slots_per_day: 28, show_weekend: 1 }],
     });
 
@@ -75,9 +77,11 @@ describe("sqlBackupStore", () => {
           category_id: 1,
           board_order: 1.5,
           deleted_at: "2026-11-01T00:00:00.000Z",
+          completed_at: "2026-10-01T00:00:00.000Z",
+          recurrence: null,
         },
       ],
-      time_slots: [{ date: "2026-11-30", slot: 4, category_id: 1, note: "n" }],
+      time_slots: [{ date: "2026-11-30", slot: 4, category_id: 1, note: "n", todo_id: 10 }],
       time_settings: { target_slots_per_day: 28, show_weekend: true },
     });
     const todoQuery = select.mock.calls.map(([sql]) => sql as string).find((sql) => sql.includes("FROM todos"));
@@ -102,7 +106,14 @@ describe("sqlBackupStore", () => {
     });
     const data = await sqlBackupStore.exportData();
     expect(data.categories[0].time_kind).toBe("internal");
-    expect(data.todos[0]).toMatchObject({ type: "task", description: "", tags: [], board_order: 0 });
+    expect(data.todos[0]).toMatchObject({
+      type: "task",
+      description: "",
+      tags: [],
+      board_order: 0,
+      completed_at: null,
+      recurrence: null,
+    });
   });
 
   it("importiert ueber den Tauri-Command, mit Zeitstempel fuer die Sicherung", async () => {

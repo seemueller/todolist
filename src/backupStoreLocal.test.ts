@@ -22,6 +22,8 @@ function data(): BackupData {
         category_id: 1,
         board_order: 2,
         deleted_at: null,
+        completed_at: "2026-11-29T08:00:00.000Z",
+        recurrence: "monthly",
       },
       {
         id: 11,
@@ -35,9 +37,11 @@ function data(): BackupData {
         category_id: null,
         board_order: 0,
         deleted_at: "2026-11-01T10:00:00.000Z",
+        completed_at: null,
+        recurrence: null,
       },
     ],
-    time_slots: [{ date: "2026-11-30", slot: 32, category_id: 1, note: "Call" }],
+    time_slots: [{ date: "2026-11-30", slot: 32, category_id: 1, note: "Call", todo_id: 11 }],
     time_settings: { target_slots_per_day: 30, show_weekend: true },
   };
 }
@@ -51,7 +55,7 @@ describe("localBackupStore", () => {
   it("ersetzt den ganzen Bestand und die Stores lesen ihn danach", async () => {
     await localTodoStore.addCategory("Alt", "#000000");
     await localTodoStore.addTodo("Alte Aufgabe", null, null);
-    await localTimeStore.saveDay("2026-01-01", [{ slot: 1, category_id: 1, note: "" }]);
+    await localTimeStore.saveDay("2026-01-01", [{ slot: 1, category_id: 1, note: "", todo_id: null }]);
 
     await localBackupStore.importData(data());
 
@@ -66,13 +70,15 @@ describe("localBackupStore", () => {
       tags: ["a", "b"],
       category_name: "Kunde",
       category_color: "#7cc3f7",
+      completed_at: "2026-11-29T08:00:00.000Z",
+      recurrence: "monthly",
     });
     const trash = await localTodoStore.listDeletedTodos();
     expect(trash.map((t) => t.id)).toEqual([11]);
     expect((await localTodoStore.listCategories()).map((c) => c.name)).toEqual(["Kunde"]);
     expect(await localTimeStore.listSlots("2026-01-01")).toEqual([]);
     expect(await localTimeStore.listSlots("2026-11-30")).toEqual([
-      { slot: 32, category_id: 1, note: "Call" },
+      { slot: 32, category_id: 1, note: "Call", todo_id: 11 },
     ]);
     expect(await localTimeStore.getSettings()).toEqual({ targetSlotsPerDay: 30, showWeekend: true });
   });
