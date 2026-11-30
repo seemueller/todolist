@@ -398,7 +398,7 @@ die Checkliste, deren Haken den Aufzählungspunkt ersetzt.
 
 `CheckIcon`, `CloseIcon`, `PencilIcon`, `TrashIcon`, `TagIcon`, `PlusIcon`,
 `ChevronLeftIcon`, `LaneWaitingIcon`, `LaneTodoIcon`, `LaneProgressIcon`, `LaneDoneIcon`,
-`ListViewIcon`, `BoardViewIcon`, `NoteIcon`, `ChartIcon`. Alle nehmen `size` und
+`ListViewIcon`, `BoardViewIcon`, `NoteIcon`, `ChartIcon`, `ReviewIcon`. Alle nehmen `size` und
 die üblichen SVG-Props.
 Ein neues Icon entsteht hier und nirgends sonst: strichbasiert, `currentColor`,
 Raster 14/16/18 px, Strichstärke 1,6–2 px.
@@ -477,6 +477,11 @@ Viertelstunden). Ihre Regeln:
   Gezählt wird wie in der Kopfzeile **nur Arbeitszeit**, und der Prozentwert
   steht mit einer Nachkommastelle und deutschem Komma („48,4 %"). Die Woche folgt
   der Ansicht dahinter, der Monat hat eine eigene Navigation.
+- Der **Rückblick** liegt in `src/ReviewModal.tsx` und öffnet über den Knopf
+  „Rückblick der Woche" (`ReviewIcon`) direkt neben der Auswertung, ebenfalls als
+  `Modal variant="stats"`. Er benutzt deren Rahmen (`.time-stats`,
+  `.time-stats-section`, Tageskopf mit `.time-stats-total` für die Arbeitszeit)
+  und darunter je Tag `.review-list` mit Titel, `CategoryBadge` und `TypeBadge`.
 
 ### Bewusst nicht extrahiert
 

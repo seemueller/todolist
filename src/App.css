@@ -3230,3 +3230,34 @@ input[type='date'].date-empty::-webkit-datetime-edit {
   font-size: 12px;
   color: var(--ink-soft);
 }
+
+/* Rueckblick (ReviewModal.tsx): teilt sich Rahmen und Tageskopf mit der
+   Auswertung, darunter je Tag die erledigten Aufgaben. */
+.review-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.review-item {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.review-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.review-none {
+  margin: 0;
+  font-size: 12px;
+  color: var(--ink-faint);
+}

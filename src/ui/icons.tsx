@@ -145,6 +145,16 @@ export function ChartIcon(props: IconProps) {
   );
 }
 
+/** Liste mit Haken - Rueckblick der Woche (was wurde erledigt). */
+export function ReviewIcon(props: IconProps) {
+  return (
+    <BaseIcon viewBox="0 0 14 14" strokeWidth={1.6} {...props}>
+      <path d="M1.8 3.4l1.2 1.2 2-2.2M1.8 8.4l1.2 1.2 2-2.2" />
+      <path d="M7 3.6h5.2M7 8.6h5.2M7 12h5.2" />
+    </BaseIcon>
+  );
+}
+
 /** Pfeil in eine Ablage - CSV-Export. */
 export function DownloadIcon(props: IconProps) {
   return (

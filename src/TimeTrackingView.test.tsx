@@ -3,8 +3,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { TimeTrackingView } from "./TimeTrackingView";
 import type { Category } from "./types";
 import {
+  addDays,
   applyPaint,
   formatDayLabel,
+  formatWeekLabel,
   setBlockNote,
   startOfWeek,
   toDateKey,
@@ -17,6 +19,8 @@ import {
 // Speicher ist ausgetauscht.
 const store = new Map<string, DaySlot[]>();
 let settings = { targetSlotsPerDay: 32, showWeekend: false };
+// Nur der Rueckblick liest Zeitraeume; er bekommt hier eine leere Woche.
+const reviewListRange = vi.fn((_from: string, _to: string) => Promise.resolve([]));
 
 vi.mock("./timeDb", () => ({
   DEFAULT_SETTINGS: { targetSlotsPerDay: 32, showWeekend: false },
@@ -26,6 +30,7 @@ vi.mock("./timeDb", () => ({
     return Promise.resolve(settings);
   },
   listSlots: (date: string) => Promise.resolve(store.get(date) ?? []),
+  listRange: (from: string, to: string) => reviewListRange(from, to),
   saveDay: (date: string, slots: DaySlot[]) => {
     store.set(date, slots);
     return Promise.resolve(slots);
@@ -55,6 +60,11 @@ let insideTauri = true;
 vi.mock("./sqlClient", () => ({
   isTauri: () => insideTauri,
   getDb: () => Promise.reject(new Error("in Tests nicht verfuegbar")),
+}));
+
+// Der Rueckblick laedt die Aufgaben ueber db.listTodos.
+vi.mock("./db", () => ({
+  listTodos: () => Promise.resolve([]),
 }));
 
 type EventHandler = (event: { payload: unknown }) => void;
@@ -335,6 +345,18 @@ describe("TimeTrackingView", () => {
     expect(target().perDay).toBe("8:00");
     expect(target().week).toBe("40:00");
     expect(screen.getByRole("button", { name: "Woche als CSV exportieren" })).toBeInTheDocument();
+  });
+
+  it("oeffnet den Rueckblick der angezeigten Woche aus der Kopfzeile", async () => {
+    renderView();
+    fireEvent.click(screen.getByRole("button", { name: "Rückblick der Woche" }));
+
+    expect(await screen.findByRole("heading", { name: "Rückblick" })).toBeInTheDocument();
+    expect(screen.getByText(`Woche ${formatWeekLabel(monday)}`)).toBeInTheDocument();
+    await waitFor(() => expect(reviewListRange).toHaveBeenCalledWith(monday, addDays(monday, 6)));
+
+    fireEvent.click(screen.getByRole("button", { name: "Schließen" }));
+    expect(screen.queryByRole("heading", { name: "Rückblick" })).not.toBeInTheDocument();
   });
 
   it("schliesst das Popup ueber den Schliessen-Knopf", async () => {
