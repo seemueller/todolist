@@ -29,6 +29,8 @@ import {
   isDueToday,
   isOverdue,
   isDueUpcoming,
+  isVisibleOnBoard,
+  BOARD_DONE_DAYS,
   nextCompletedAt,
   completedDayKey,
   formatCompletedAt,
@@ -772,5 +774,34 @@ describe("formatCompletedAt", () => {
   it("liefert null ohne Zeitpunkt", () => {
     expect(formatCompletedAt(null)).toBeNull();
     expect(formatCompletedAt("kaputt")).toBeNull();
+  });
+});
+
+describe("isVisibleOnBoard", () => {
+  const today = "2026-11-30";
+  // Lokale Zeitpunkte, damit der Test in jeder Zeitzone gilt.
+  const at = (y: number, m: number, d: number, h = 12) => new Date(y, m - 1, d, h).toISOString();
+
+  it("zeigt nicht erledigte Aufgaben immer", () => {
+    for (const status of ["waiting", "todo", "in_progress"] as const) {
+      expect(isVisibleOnBoard({ status, completed_at: null }, today)).toBe(true);
+    }
+  });
+
+  it("zeigt Erledigtes der letzten sieben Kalendertage, heute eingeschlossen", () => {
+    expect(BOARD_DONE_DAYS).toBe(7);
+    expect(isVisibleOnBoard({ status: "done", completed_at: at(2026, 11, 30, 8) }, today)).toBe(true);
+    expect(isVisibleOnBoard({ status: "done", completed_at: at(2026, 11, 24, 0) }, today)).toBe(true);
+    expect(isVisibleOnBoard({ status: "done", completed_at: at(2026, 11, 23, 23) }, today)).toBe(false);
+  });
+
+  it("rechnet ueber den Monatswechsel", () => {
+    expect(isVisibleOnBoard({ status: "done", completed_at: at(2026, 11, 26) }, "2026-12-02")).toBe(true);
+    expect(isVisibleOnBoard({ status: "done", completed_at: at(2026, 11, 25) }, "2026-12-02")).toBe(false);
+  });
+
+  it("blendet Erledigtes ohne Zeitpunkt aus", () => {
+    expect(isVisibleOnBoard({ status: "done", completed_at: null }, today)).toBe(false);
+    expect(isVisibleOnBoard({ status: "done", completed_at: "kaputt" }, today)).toBe(false);
   });
 });

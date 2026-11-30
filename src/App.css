@@ -2307,6 +2307,18 @@ button.markdown-check:not(.checked):hover {
   color: var(--ink-ghost);
 }
 
+/* Hinweis unter der Spalte "Erledigt": aeltere Karten sind ausgeblendet. */
+.kanban-lane-hidden {
+  margin: 4px 0 0;
+  padding: 6px 4px;
+  text-align: center;
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--ink-soft);
+}
+
 /* Zeiterfassung */
 .time-view {
   display: flex;

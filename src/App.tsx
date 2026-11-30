@@ -46,7 +46,7 @@ import {
 import { isTauri } from "./sqlClient";
 import type { StatusResult, TodoFieldsPatch } from "./storeTypes";
 import { matchesTagFilter, type TagFilter } from "./tagFilter";
-import { CATEGORY_COLORS, Category, TODO_TYPE_LABELS, computeBoardOrder, matchesSearch, isDueToday, isDueUpcoming, isOverdue, needsRebalance, normalizeTags, rebalanceBoardOrders, sortBoardTodos, sortCategories, sortTodos, type TimeKind, Todo, TodoStatus, type TodoType } from "./types";
+import { CATEGORY_COLORS, Category, TODO_TYPE_LABELS, computeBoardOrder, matchesSearch, isDueToday, isVisibleOnBoard, BOARD_DONE_DAYS, todayStr, isDueUpcoming, isOverdue, needsRebalance, normalizeTags, rebalanceBoardOrders, sortBoardTodos, sortCategories, sortTodos, type TimeKind, Todo, TodoStatus, type TodoType } from "./types";
 import { APP_VERSION, CHANGELOG } from "./version";
 import { readableInk } from "./contrast";
 import { CustomTitleBar } from "./CustomTitleBar";
@@ -579,17 +579,20 @@ function App({ migrationError = null }: AppProps) {
 
   // Gefiltert wird im State, nicht in der Datenbank: die Aufgaben liegen ohnehin
   // vollstaendig vor, ein Nachladen je Klick waere nur traeger.
-  const boardTodos = useMemo(
-    () =>
-      todos.filter(
-        (t) =>
-          (boardCategories.size === 0 || boardCategories.has(t.category_id)) &&
-          (boardType === "all" || t.type === boardType) &&
-          (activeTagFilter === null || matchesTagFilter(t.tags, activeTagFilter)) &&
-          matchesSearch(t, searchQuery)
-      ),
-    [todos, boardCategories, boardType, activeTagFilter, searchQuery]
-  );
+  // Erledigtes steht nur BOARD_DONE_DAYS Tage im Brett (`isVisibleOnBoard`).
+  // `today` haengt am Render, damit die Spalte nach Mitternacht nachzieht.
+  const boardToday = todayStr();
+  const { boardTodos, hiddenDoneCount } = useMemo(() => {
+    const filtered = todos.filter(
+      (t) =>
+        (boardCategories.size === 0 || boardCategories.has(t.category_id)) &&
+        (boardType === "all" || t.type === boardType) &&
+        (activeTagFilter === null || matchesTagFilter(t.tags, activeTagFilter)) &&
+        matchesSearch(t, searchQuery)
+    );
+    const visible = filtered.filter((t) => isVisibleOnBoard(t, boardToday));
+    return { boardTodos: visible, hiddenDoneCount: filtered.length - visible.length };
+  }, [todos, boardCategories, boardType, activeTagFilter, searchQuery, boardToday]);
 
   const kanbanLanes: { status: TodoStatus; label: string; icon: ReactNode; color: string }[] = [
     { status: "waiting", label: "Wartend", icon: <LaneWaitingIcon />, color: "var(--ink-line)" },
@@ -1409,6 +1412,15 @@ function App({ migrationError = null }: AppProps) {
                       <div className="kanban-lane-empty">
                         Keine Aufgaben
                       </div>
+                    )}
+
+                    {lane.status === "done" && hiddenDoneCount > 0 && (
+                      <p
+                        className="kanban-lane-hidden"
+                        title={`Erledigte Aufgaben stehen ${BOARD_DONE_DAYS} Tage im Brett. Ältere findest du in der Liste unter „Erledigt“.`}
+                      >
+                        {hiddenDoneCount === 1 ? "1 ältere ausgeblendet" : `${hiddenDoneCount} ältere ausgeblendet`}
+                      </p>
                     )}
                   </div>
                 </div>
