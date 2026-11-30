@@ -316,7 +316,7 @@ fn count_to_i64(count: usize) -> i64 {
 /// Frontend: ein "Ä" kann ein Codepoint sein oder ein "A" mit kombinierendem
 /// Trema. Beide sehen gleich aus, und ohne diesen Schritt bekaeme der Aufrufer
 /// eine Absage, in der der abgelehnte Name unter den erlaubten aufgefuehrt ist.
-fn category_name_key(name: &str) -> String {
+pub(crate) fn category_name_key(name: &str) -> String {
     name.nfc().collect::<String>().trim().to_lowercase()
 }
 

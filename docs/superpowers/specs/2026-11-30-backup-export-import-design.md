@@ -110,7 +110,10 @@ Frontend.
   (`backupStoreSql.ts`, `backupStoreLocal.ts`) und Dispatcher `backupDb.ts` —
   statt `TodoStore` und `TimeStore` um je zwei Methoden wachsen zu lassen.
 - **Desktop:** Speichern-Dialog über `tauri-plugin-dialog` (Crate und npm-Paket
-  beide `~2.8.4`), geschrieben wird die Datei vom Command `save_export_file`.
+  beide `~2.7.3`), geschrieben wird die Datei vom Command `save_export_file`.
+  Nicht 2.8: die zieht über `tauri-plugin-fs` 2.6+ `tauri` 2.12 nach, und dann
+  müssten `tauri`, `@tauri-apps/api` und die CLI mit — ein Upgrade, das nicht in
+  diesen Strang gehört. Im Lockfile steht darum `tauri-plugin-fs` 2.5.2.
   Das ist schlanker als `tauri-plugin-fs` samt Pfad-Scopes; der Command nimmt nur
   Pfade auf `.json`.
 - **Browser:** Download über ein Blob und einen `<a download>`.
