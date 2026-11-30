@@ -65,8 +65,15 @@ function isInTrash(stored: StoredTodoRecord): stored is StoredTodoRecord & { del
   return typeof stored.deleted_at === "string";
 }
 
-function generateId(): number {
-  return Date.now() + Math.floor(Math.random() * 1000);
+// Eindeutig gegen die vorhandenen Datensaetze, nicht nur "wahrscheinlich
+// eindeutig": Die Folgeaufgabe einer Serie entsteht in derselben Millisekunde
+// wie das Erledigen, und Zeit plus Zufall 0..999 traf dabei etwa jedes
+// tausendste Mal eine schon vergebene Id.
+function generateId(taken: readonly { id: number }[]): number {
+  const used = new Set(taken.map((t) => t.id));
+  let id = Date.now() + Math.floor(Math.random() * 1000);
+  while (used.has(id)) id += 1;
+  return id;
 }
 
 function now(): string {
@@ -188,7 +195,7 @@ function addTodo(
 ): Promise<Todo> {
   const todos = loadTodos();
   const todo: Todo = {
-    id: generateId(),
+    id: generateId(todos),
     title,
     description,
     done: false,
@@ -292,7 +299,7 @@ function writeStatus(
     // Laesst sich kein naechster Termin rechnen (kaputte Faelligkeit), gibt
     // es keine Folgeaufgabe -- die Wiederholung faellt trotzdem weg, wie in
     // `recurrence::spawn_follow_up`.
-    followUp = buildFollowUp(before) ?? undefined;
+    followUp = buildFollowUp(before, todos) ?? undefined;
     written.recurrence = null;
     written.recurrence_anchor = null;
     // Nach dem unshift zeigt `idx` auf den Vorgaenger -- darum `written`.
@@ -311,7 +318,7 @@ function followUpAnchor(done: StoredTodoRecord): number | null {
 
 /** Die naechste Aufgabe einer Serie, faellig nach `nextDueDate` ab dem lokalen
  *  Heute; `null`, wenn sich kein naechster Termin rechnen laesst. */
-function buildFollowUp(done: StoredTodoRecord): Todo | null {
+function buildFollowUp(done: StoredTodoRecord, taken: readonly { id: number }[]): Todo | null {
   const recurrence = done.recurrence;
   if (recurrence === null) return null;
   const due = nextDueDate(
@@ -322,7 +329,7 @@ function buildFollowUp(done: StoredTodoRecord): Todo | null {
   );
   if (due === null) return null;
   return {
-    id: generateId(),
+    id: generateId(taken),
     title: done.title,
     description: done.description,
     done: false,
@@ -453,7 +460,7 @@ async function addCategory(
   const categories = loadCategories();
   assertNameAvailable(categories, name);
   const cat: Category = {
-    id: generateId(),
+    id: generateId(categories),
     name: canonicalCategoryName(name),
     color,
     created_at: now(),

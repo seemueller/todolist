@@ -912,6 +912,22 @@ describe("wiederkehrende Aufgaben im localStorage-Store", () => {
     expect(await localTodoStore.listTodos()).toHaveLength(2);
   });
 
+  it("vergibt der Folgeaufgabe eine eigene Id, auch in derselben Millisekunde", async () => {
+    // Zeit steht still, der Zufall liefert immer 0: frueher bekamen Aufgabe
+    // und Folgeaufgabe dann dieselbe Id.
+    const random = vi.spyOn(Math, "random").mockReturnValue(0);
+    try {
+      const todo = await recurring();
+      const done = await localTodoStore.toggleTodoDone(todo.id, true);
+      expect(done.followUp?.id).toBeDefined();
+      expect(done.followUp?.id).not.toBe(todo.id);
+      const ids = (await localTodoStore.listTodos()).map((t) => t.id);
+      expect(new Set(ids).size).toBe(ids.length);
+    } finally {
+      random.mockRestore();
+    }
+  });
+
   it("erzeugt nichts, wenn eine schon erledigte Aufgabe erneut erledigt wird", async () => {
     const todo = await localTodoStore.addTodo("Fertig", "2026-11-30", null);
     await localTodoStore.updateTodoStatus(todo.id, "done");
