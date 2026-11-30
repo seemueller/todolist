@@ -19,7 +19,10 @@ import {
   normalizeTags,
   nextCompletedAt,
   nextDueDate,
+  nextRecurrenceAnchor,
+  anchorOf,
   toRecurrence,
+  toRecurrenceAnchor,
 } from "./types";
 import { toDateKey } from "./timeSlots";
 import { TodoStore, TodoFieldsPatch, StatusResult } from "./storeTypes";
@@ -31,13 +34,18 @@ import { TodoStore, TodoFieldsPatch, StatusResult } from "./storeTypes";
 export const TODOS_KEY = "todolist_todos";
 export const CATEGORIES_KEY = "todolist_categories";
 
-/** Wie eine Aufgabe im localStorage liegt: mit dem Papierkorb-Zeitstempel, den
- *  der `Todo`-Typ bewusst nicht kennt. Gesetzt heisst "liegt im Papierkorb". */
-export type StoredTodoRecord = Todo & { deleted_at?: string | null };
+/** Wie eine Aufgabe im localStorage liegt: mit dem Papierkorb-Zeitstempel und
+ *  dem Ankertag der Wiederholung, die der `Todo`-Typ bewusst nicht kennt.
+ *  `deleted_at` gesetzt heisst "liegt im Papierkorb"; `recurrence_anchor` null
+ *  oder fehlend heisst "Tag der Faelligkeit" (siehe `nextDueDate`). */
+export type StoredTodoRecord = Todo & {
+  deleted_at?: string | null;
+  recurrence_anchor?: number | null;
+};
 
-/** Streift den internen Zeitstempel ab, bevor eine Aufgabe den Store verlaesst. */
+/** Streift die internen Felder ab, bevor eine Aufgabe den Store verlaesst. */
 function toTodo(stored: StoredTodoRecord): Todo {
-  const { deleted_at: _deleted, ...todo } = stored;
+  const { deleted_at: _deleted, recurrence_anchor: _anchor, ...todo } = stored;
   return todo;
 }
 
@@ -122,7 +130,8 @@ function migrateTodos(todos: StoredTodo[]): StoredTodoRecord[] {
     // Eintraegen. Kein Raten mit created_at, siehe die Design-Spec.
     const completed_at = typeof todo.completed_at === "string" ? todo.completed_at : null;
     const recurrence = toRecurrence(todo.recurrence);
-    const filled = { ...todo, description, board_order, type, tags, completed_at, recurrence };
+    const recurrence_anchor = toRecurrenceAnchor(todo.recurrence_anchor);
+    const filled = { ...todo, description, board_order, type, tags, completed_at, recurrence, recurrence_anchor };
     if (todo.status) return { ...filled, status: todo.status };
     const status: TodoStatus = todo.done ? "done" : "todo";
     return { ...filled, status, done: status === "done" };
@@ -241,6 +250,9 @@ async function updateTodoFields(id: number, patch: TodoFieldsPatch): Promise<Tod
     next.category_color = cat?.color ?? null;
   }
   if (patch.tags !== undefined) next.tags = normalizeTags(patch.tags);
+  // Vor dem Ueberschreiben: die Regel braucht den Stand davor.
+  const anchor = nextRecurrenceAnchor(todos[idx], patch);
+  if (anchor !== undefined) next.recurrence_anchor = anchor;
   if (patch.recurrence !== undefined) next.recurrence = patch.recurrence;
 
   todos[idx] = next;
@@ -277,19 +289,38 @@ function writeStatus(
   todos[idx] = written;
   let followUp: Todo | undefined;
   if (completing && before.recurrence !== null) {
-    followUp = buildFollowUp(before);
+    // Laesst sich kein naechster Termin rechnen (kaputte Faelligkeit), gibt
+    // es keine Folgeaufgabe -- die Wiederholung faellt trotzdem weg, wie in
+    // `recurrence::spawn_follow_up`.
+    followUp = buildFollowUp(before) ?? undefined;
     written.recurrence = null;
+    written.recurrence_anchor = null;
     // Nach dem unshift zeigt `idx` auf den Vorgaenger -- darum `written`.
-    todos.unshift(followUp);
+    if (followUp) todos.unshift({ ...followUp, recurrence_anchor: followUpAnchor(before) });
   }
   saveTodos(todos);
   const result = toTodo(written);
   return followUp ? { ...result, followUp } : result;
 }
 
-/** Die naechste Aufgabe einer Serie, faellig nach `nextDueDate` ab dem lokalen Heute. */
-function buildFollowUp(done: StoredTodoRecord): Todo {
+/** Der Anker, den die Folgeaufgabe erbt: der eigene, sonst (Altbestand) der
+ *  Tag, nach dem gerechnet wurde. */
+function followUpAnchor(done: StoredTodoRecord): number | null {
+  return toRecurrenceAnchor(done.recurrence_anchor) ?? anchorOf(done.due_date);
+}
+
+/** Die naechste Aufgabe einer Serie, faellig nach `nextDueDate` ab dem lokalen
+ *  Heute; `null`, wenn sich kein naechster Termin rechnen laesst. */
+function buildFollowUp(done: StoredTodoRecord): Todo | null {
   const recurrence = done.recurrence;
+  if (recurrence === null) return null;
+  const due = nextDueDate(
+    done.due_date,
+    recurrence,
+    toDateKey(new Date()),
+    toRecurrenceAnchor(done.recurrence_anchor)
+  );
+  if (due === null) return null;
   return {
     id: generateId(),
     title: done.title,
@@ -300,8 +331,7 @@ function buildFollowUp(done: StoredTodoRecord): Todo {
     tags: [...done.tags],
     created_at: now(),
     completed_at: null,
-    due_date:
-      recurrence === null ? done.due_date : nextDueDate(done.due_date, recurrence, toDateKey(new Date())),
+    due_date: due,
     category_id: done.category_id,
     category_name: done.category_name,
     category_color: done.category_color,

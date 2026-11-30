@@ -192,7 +192,13 @@ Erledigen über den Tauri-Command `complete_todo` — ein neuer Erledigt-Pfad, d
 daran vorbeischreibt, vergisst die Folgeaufgabe. Wer beim Erledigen etwas
 mitschreiben will (wie `completed_at`), ergänzt es in `complete_todo_tx` (`lib.rs`), in
 `writeStatus` (`todoStoreLocal.ts`) und in `update_todo_reporting` (MCP). Die Statusfunktionen geben
-`StatusResult` zurück; die Folgeaufgabe steht dort unter `followUp`. Erledigen
+`StatusResult` zurück; die Folgeaufgabe steht dort unter `followUp`.
+`monthly`/`yearly` zielen auf den **Ankertag** `todos.recurrence_anchor`
+(Migration 20, nicht im `Todo`-Typ): gesetzt nach `nextRecurrenceAnchor`
+(`types.ts`, gespiegelt im SQL-Store und in `recurrence::next_recurrence_anchor`),
+von der Folgeaufgabe geerbt, `NULL` heißt Tag der Fälligkeit. Lässt sich kein
+nächster Termin rechnen, wird erledigt, die Wiederholung fällt weg, und es gibt
+keine Folgeaufgabe. Export/Import tragen den Anker mit. Erledigen
 hat kein Undo: Wieder-Öffnen lässt die Folgeaufgabe stehen. Begründungen in
 `docs/superpowers/specs/2026-11-30-wiederkehrende-aufgaben-design.md`.
 

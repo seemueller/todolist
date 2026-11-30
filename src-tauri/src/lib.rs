@@ -148,6 +148,11 @@ async fn complete_todo_tx(
     board_order: Option<f64>,
     today: &str,
 ) -> Result<Option<i64>, String> {
+    // Das Datum kommt aus dem Frontend; ein kaputtes darf nicht still zu
+    // "keine Folgeaufgabe" werden.
+    if !recurrence::is_date_key(today) {
+        return Err(format!("Ungueltiges Datum fuer heute: {today:?}"));
+    }
     let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
     // Erste Anweisung ist das UPDATE mit Papierkorb-Guard -- kein SELECT
     // vorab, das ein Fenster zwischen Lesen und Schreiben oeffnete. Trifft es
@@ -604,6 +609,18 @@ pub fn run() {
             version: 19,
             description: "add_recurrence_to_todos",
             sql: "ALTER TABLE todos ADD COLUMN recurrence TEXT DEFAULT NULL;",
+            kind: MigrationKind::Up,
+        },
+        // Der Ankertag einer monatlichen oder jaehrlichen Wiederholung (1-31):
+        // der Tag, auf den sie zielt, auch wenn ein kurzer Monat ihn gerade
+        // klemmt -- sonst wanderte "am 31." nach dem Februar auf den 28. NULL
+        // heisst: Tag der aktuellen Faelligkeit (Altbestand). Gesetzt wird er
+        // beim Setzen der Wiederholung und beim Aendern der Faelligkeit einer
+        // wiederkehrenden Aufgabe (`nextRecurrenceAnchor` in src/types.ts).
+        Migration {
+            version: 20,
+            description: "add_recurrence_anchor_to_todos",
+            sql: "ALTER TABLE todos ADD COLUMN recurrence_anchor INTEGER DEFAULT NULL;",
             kind: MigrationKind::Up,
         },
     ];
@@ -1200,5 +1217,73 @@ mod tests {
             Some("2026-01-05T10:00:00.000Z"),
             "done -> done leaves the time alone"
         );
+    }
+
+    async fn insert_monthly(pool: &Pool<Sqlite>, due: &str, anchor: Option<i64>) -> i64 {
+        sqlx::query_scalar(
+            "INSERT INTO todos (title, created_at, due_date, recurrence, recurrence_anchor)
+             VALUES ('Reisekosten', '2026-01-01T00:00:00.000Z', ?, 'monthly', ?) RETURNING id",
+        )
+        .bind(due)
+        .bind(anchor)
+        .fetch_one(pool)
+        .await
+        .expect("insert todo")
+    }
+
+    async fn due_and_anchor(pool: &Pool<Sqlite>, id: i64) -> (Option<String>, Option<i64>) {
+        sqlx::query_as("SELECT due_date, recurrence_anchor FROM todos WHERE id = ?")
+            .bind(id)
+            .fetch_one(pool)
+            .await
+            .expect("select")
+    }
+
+    #[tokio::test]
+    async fn the_anchor_keeps_month_end_across_february() {
+        let pool = tag_pool().await;
+        // Altbestand ohne Anker: der Tag der Faelligkeit (31) wird zum Anker.
+        let mut id = insert_monthly(&pool, "2026-01-31", None).await;
+        let mut seen = Vec::new();
+        for today in ["2026-01-31", "2026-02-28", "2026-03-31"] {
+            id = complete_todo_tx(&pool, id, None, today)
+                .await
+                .expect("complete")
+                .expect("a follow-up");
+            seen.push(due_and_anchor(&pool, id).await);
+        }
+        assert_eq!(
+            seen,
+            vec![
+                (Some("2026-02-28".to_string()), Some(31)),
+                (Some("2026-03-31".to_string()), Some(31)),
+                (Some("2026-04-30".to_string()), Some(31)),
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_broken_due_date_completes_without_follow_up_and_drops_the_recurrence() {
+        let pool = tag_pool().await;
+        let id = insert_monthly(&pool, "2026-02-30", Some(30)).await;
+
+        let follow_up = complete_todo_tx(&pool, id, None, "2026-11-30").await.expect("ok");
+
+        assert_eq!(follow_up, None);
+        assert_eq!(todo_count(&pool).await, 1);
+        let (status, done, recurrence, _) = todo_state(&pool, id).await;
+        assert_eq!((status.as_str(), done, recurrence), ("done", 1, None));
+        assert_eq!(due_and_anchor(&pool, id).await.1, None);
+    }
+
+    #[tokio::test]
+    async fn completing_refuses_a_broken_today() {
+        let pool = tag_pool().await;
+        let id = insert_monthly(&pool, "2026-01-31", None).await;
+        let error = complete_todo_tx(&pool, id, None, "30.11.2026")
+            .await
+            .expect_err("no valid date");
+        assert!(error.contains("30.11.2026"), "{error}");
+        assert_eq!(todo_state(&pool, id).await.0, "todo", "nothing written");
     }
 }

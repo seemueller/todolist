@@ -15,6 +15,7 @@ import {
   CategoryRow,
   parseTags,
   toRecurrence,
+  toRecurrenceAnchor,
   toTimeKind,
   toTodoType,
   TodoStatus,
@@ -34,6 +35,7 @@ interface TodoExportRow {
   deleted_at: string | null;
   completed_at: string | null;
   recurrence: string | null;
+  recurrence_anchor: number | null;
 }
 
 interface SlotExportRow {
@@ -53,7 +55,7 @@ async function exportData(): Promise<BackupData> {
     // Ohne Filter auf deleted_at: der Papierkorb gehoert dazu.
     db.select<TodoExportRow[]>(
       `SELECT t.id, t.title, t.description, t.status, t.type, t.created_at,
-              t.due_date, t.category_id, t.board_order, t.deleted_at, t.completed_at, t.recurrence,
+              t.due_date, t.category_id, t.board_order, t.deleted_at, t.completed_at, t.recurrence, t.recurrence_anchor,
               (SELECT json_group_array(tt.name) FROM todo_tags tt WHERE tt.todo_id = t.id) AS tags
        FROM todos t ORDER BY t.id`
     ),
@@ -89,6 +91,10 @@ async function exportData(): Promise<BackupData> {
       // Wie beim Lesen in der App: unbekannt wird null. Eine Wiederholung
       // ohne Faelligkeit faellt ebenso weg -- der eigene Import lehnte sie ab.
       recurrence: t.due_date === null ? null : toRecurrence(t.recurrence),
+      recurrence_anchor:
+        t.due_date === null || toRecurrence(t.recurrence) === null
+          ? null
+          : toRecurrenceAnchor(t.recurrence_anchor),
     })),
     time_slots: slots.map((s) => ({
       date: s.date,

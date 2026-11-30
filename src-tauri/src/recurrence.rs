@@ -106,23 +106,19 @@ fn weekday(c: Civil) -> i64 {
     (days_from_civil(c) + 4).rem_euclid(7)
 }
 
-/// Monate weiter, ein fehlender Tag wird geklemmt. `sticky_end`: war `c` ein
-/// Monatsletzter, wird es das Ergebnis auch.
-fn add_months(c: Civil, months: i64, sticky_end: bool) -> Civil {
+/// Monate weiter; der Tag ist der Ankertag, geklemmt auf den Zielmonat.
+fn add_months(c: Civil, months: i64, anchor: i64) -> Civil {
     let index = c.y * 12 + (c.m - 1) + months;
     let y = index.div_euclid(12);
     let m = index.rem_euclid(12) + 1;
-    let last = days_in_month(y, m);
-    let was_last = c.d == days_in_month(c.y, c.m);
-    let d = if sticky_end && was_last {
-        last
-    } else {
-        c.d.min(last)
-    };
-    Civil { y, m, d }
+    Civil {
+        y,
+        m,
+        d: anchor.min(days_in_month(y, m)),
+    }
 }
 
-fn step(c: Civil, recurrence: &str) -> Option<Civil> {
+fn step(c: Civil, recurrence: &str, anchor: i64) -> Option<Civil> {
     Some(match recurrence {
         "daily" => add_days(c, 1),
         "weekdays" => {
@@ -133,30 +129,79 @@ fn step(c: Civil, recurrence: &str) -> Option<Civil> {
             next
         }
         "weekly" => add_days(c, 7),
-        "monthly" => add_months(c, 1, true),
-        "yearly" => add_months(c, 12, false),
+        "monthly" => add_months(c, 1, anchor),
+        "yearly" => add_months(c, 12, anchor),
         _ => return None,
     })
+}
+
+/// Ob `key` ein gueltiger Kalendertag "YYYY-MM-DD" ist -- fuer das `today`,
+/// das `complete_todo` aus dem Frontend bekommt.
+pub fn is_date_key(key: &str) -> bool {
+    parse(key).is_some()
+}
+
+/// Ein Ankertag ist eine ganze Zahl 1-31; alles andere zaehlt als fehlend
+/// (`toRecurrenceAnchor` in src/types.ts).
+fn valid_anchor(anchor: Option<i64>) -> Option<i64> {
+    anchor.filter(|a| (1..=31).contains(a))
+}
+
+/// Der Ankertag zu einer Faelligkeit: ihr Tag im Monat (`anchorOf` in
+/// src/types.ts).
+pub fn anchor_of(due: Option<&str>) -> Option<i64> {
+    due.and_then(parse).map(|c| c.d)
+}
+
+/// Der Ankertag nach einer Aenderung -- `nextRecurrenceAnchor` in
+/// src/types.ts. Aeusseres `None`: bleibt, wie er ist. Gesetzt wird er, wenn
+/// eine Wiederholung gesetzt wird oder sich die Faelligkeit einer (danach)
+/// wiederkehrenden Aufgabe aendert; das Leeren der Wiederholung leert ihn.
+pub fn next_recurrence_anchor(
+    before_due: Option<&str>,
+    before_recurring: bool,
+    due: Option<Option<&str>>,
+    recurrence: Option<Option<&str>>,
+) -> Option<Option<i64>> {
+    if recurrence == Some(None) {
+        return Some(None);
+    }
+    let recurring = match recurrence {
+        Some(value) => value.is_some(),
+        None => before_recurring,
+    };
+    if !recurring || (recurrence.is_none() && due.is_none()) {
+        return None;
+    }
+    Some(anchor_of(due.unwrap_or(before_due)))
 }
 
 /// Die Faelligkeit der Folgeaufgabe -- dieselbe Regel wie `nextDueDate` in
 /// src/types.ts: mindestens ein Intervall weiter, dann so lange, bis der
 /// Termin nicht mehr vor `today` liegt. Ohne bisherigen Termin zaehlt `today`.
-/// `None` bei kaputtem Datum oder unbekannter Wiederholung.
-pub fn next_due_date(due: Option<&str>, recurrence: &str, today: &str) -> Option<String> {
+/// `monthly`/`yearly` landen auf dem Ankertag, geklemmt auf den Zielmonat;
+/// ohne gueltigen Anker gilt der Tag des bisherigen Termins. `None` bei
+/// kaputtem Datum oder unbekannter Wiederholung.
+pub fn next_due_date(
+    due: Option<&str>,
+    recurrence: &str,
+    today: &str,
+    anchor: Option<i64>,
+) -> Option<String> {
     let today = parse(today)?;
     let start = match due {
         Some(due) => parse(due)?,
         None => today,
     };
-    let mut next = step(start, recurrence)?;
+    let day = valid_anchor(anchor).unwrap_or(start.d);
+    let mut next = step(start, recurrence, day)?;
     let mut steps = 0;
     while next < today {
         steps += 1;
         if steps > MAX_STEPS {
             return None;
         }
-        next = step(next, recurrence)?;
+        next = step(next, recurrence, day)?;
     }
     Some(format(next))
 }
@@ -167,10 +212,14 @@ pub fn next_due_date(due: Option<&str>, recurrence: &str, today: &str) -> Option
 ///
 /// Der Aufrufer entscheidet, dass es ein Uebergang nach "done" war; diese
 /// Funktion sieht nur nach, ob die Aufgabe eine Wiederholung traegt. Ohne
-/// (oder mit einem unbekannten Wert) aendert sie nichts und gibt `None`
-/// zurueck. Kopiert werden Titel, Beschreibung, Typ, Kategorie, Wiederholung
-/// und Tags; Status "todo", `board_order` 0, `created_at` jetzt im selben
-/// ISO-Format wie `toISOString()`.
+/// aendert sie nichts und gibt `None` zurueck. Laesst sich kein naechster
+/// Termin rechnen (kaputte Faelligkeit, unbekannter Wert), entsteht keine
+/// Folgeaufgabe, die erledigte verliert ihre Wiederholung aber trotzdem --
+/// kein stilles "erledigt mit Wiederholung"; dieselbe Regel wie `writeStatus`
+/// in src/todoStoreLocal.ts. Kopiert werden Titel, Beschreibung, Typ,
+/// Kategorie, Wiederholung, Ankertag und Tags; Status "todo", `board_order` 0,
+/// `completed_at` NULL, `created_at` jetzt im selben ISO-Format wie
+/// `toISOString()`.
 pub async fn spawn_follow_up(
     conn: &mut SqliteConnection,
     id: i64,
@@ -183,50 +232,62 @@ pub async fn spawn_follow_up(
         Option<i64>,
         Option<String>,
         Option<String>,
+        Option<i64>,
     );
     let row: Option<Row> = sqlx::query_as(
-        "SELECT title, description, type, category_id, due_date, recurrence
+        "SELECT title, description, type, category_id, due_date, recurrence, recurrence_anchor
          FROM todos WHERE id = ?",
     )
     .bind(id)
     .fetch_optional(&mut *conn)
     .await?;
-    let Some((title, description, todo_type, category_id, due_date, Some(recurrence))) = row else {
+    let Some((title, description, todo_type, category_id, due_date, Some(recurrence), anchor)) =
+        row
+    else {
         return Ok(None);
     };
-    let Some(next) = next_due_date(due_date.as_deref(), &recurrence, today) else {
-        return Ok(None);
+
+    let next = next_due_date(due_date.as_deref(), &recurrence, today, anchor);
+    let new_id = match &next {
+        None => None,
+        Some(next) => {
+            // Der Anker wird geerbt; fehlte er (Altbestand), haelt die
+            // Folgeaufgabe den Tag fest, nach dem gerade gerechnet wurde.
+            let anchor = valid_anchor(anchor).or_else(|| anchor_of(due_date.as_deref()));
+            let new_id: i64 = sqlx::query_scalar(
+                "INSERT INTO todos
+                   (title, description, done, status, type, created_at, due_date, category_id,
+                    recurrence, recurrence_anchor)
+                 VALUES (?, ?, 0, 'todo', ?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), ?, ?, ?, ?)
+                 RETURNING id",
+            )
+            .bind(&title)
+            .bind(&description)
+            .bind(&todo_type)
+            .bind(next)
+            .bind(category_id)
+            .bind(&recurrence)
+            .bind(anchor)
+            .fetch_one(&mut *conn)
+            .await?;
+
+            sqlx::query(
+                "INSERT INTO todo_tags (todo_id, name) SELECT ?, name FROM todo_tags WHERE todo_id = ?",
+            )
+            .bind(new_id)
+            .bind(id)
+            .execute(&mut *conn)
+            .await?;
+            Some(new_id)
+        }
     };
 
-    let new_id: i64 = sqlx::query_scalar(
-        "INSERT INTO todos
-           (title, description, done, status, type, created_at, due_date, category_id, recurrence)
-         VALUES (?, ?, 0, 'todo', ?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), ?, ?, ?)
-         RETURNING id",
-    )
-    .bind(&title)
-    .bind(&description)
-    .bind(&todo_type)
-    .bind(&next)
-    .bind(category_id)
-    .bind(&recurrence)
-    .fetch_one(&mut *conn)
-    .await?;
-
-    sqlx::query(
-        "INSERT INTO todo_tags (todo_id, name) SELECT ?, name FROM todo_tags WHERE todo_id = ?",
-    )
-    .bind(new_id)
-    .bind(id)
-    .execute(&mut *conn)
-    .await?;
-
-    sqlx::query("UPDATE todos SET recurrence = NULL WHERE id = ?")
+    sqlx::query("UPDATE todos SET recurrence = NULL, recurrence_anchor = NULL WHERE id = ?")
         .bind(id)
         .execute(&mut *conn)
         .await?;
 
-    Ok(Some(new_id))
+    Ok(new_id)
 }
 
 #[cfg(test)]
@@ -237,6 +298,7 @@ mod tests {
     struct Case {
         due: Option<String>,
         recurrence: String,
+        anchor: Option<i64>,
         today: String,
         next: Option<String>,
     }
@@ -248,11 +310,12 @@ mod tests {
         assert!(!cases.is_empty());
         for case in cases {
             assert_eq!(
-                next_due_date(case.due.as_deref(), &case.recurrence, &case.today),
+                next_due_date(case.due.as_deref(), &case.recurrence, &case.today, case.anchor),
                 case.next,
-                "{:?} {} {}",
+                "{:?} {} {:?} {}",
                 case.due,
                 case.recurrence,
+                case.anchor,
                 case.today
             );
         }

@@ -115,7 +115,10 @@ export interface TodoStore {
    * mit Titel, Beschreibung, Typ, Kategorie, Tags und `recurrence` der alten,
    * Status "todo", `board_order` 0, `completed_at` null, Faelligkeit nach `nextDueDate` (types.ts)
    * ab der bisherigen Faelligkeit und dem lokalen Heute. Sie kommt als
-   * `followUp` zurueck (siehe `StatusResult`). Eine schon erledigte Aufgabe
+   * `followUp` zurueck (siehe `StatusResult`); den Ankertag der Wiederholung
+   * erbt sie. Liefert `nextDueDate` keinen Termin (kaputte Faelligkeit),
+   * entsteht keine Folgeaufgabe, die `recurrence` faellt trotzdem weg.
+   * Eine schon erledigte Aufgabe
    * erneut zu erledigen erzeugt nichts. Im SQL-Store geht jedes Erledigen
    * ueber den Tauri-Command `complete_todo`, weil diese Schritte nur dort
    * eine Transaktion bilden.

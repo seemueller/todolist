@@ -891,7 +891,8 @@ describe("wiederkehrende Aufgaben im localStorage-Store", () => {
     const a = await recurring("monthly");
     const viaBoard = await localTodoStore.updateTodoStatusAndOrder(a.id, "done", 3);
     expect(viaBoard.board_order).toBe(3);
-    expect(viaBoard.followUp?.due_date).toBe("2026-12-31");
+    // Ankertag 30 (Tag der Faelligkeit beim Setzen der Wiederholung).
+    expect(viaBoard.followUp?.due_date).toBe("2026-12-30");
     expect(viaBoard.followUp?.board_order).toBe(0);
 
     const b = await localTodoStore.addTodo("B", "2026-11-01", null);
@@ -918,6 +919,54 @@ describe("wiederkehrende Aufgaben im localStorage-Store", () => {
     const again = await localTodoStore.updateTodoStatus(todo.id, "done");
     expect(again.followUp).toBeUndefined();
     expect(again.recurrence).toBe("daily");
+  });
+
+  it("haelt mit dem Ankertag das Monatsende ueber den Februar", async () => {
+    vi.setSystemTime(new Date(2026, 0, 31, 9, 0));
+    const todo = await localTodoStore.addTodo("Reisekosten", "2026-01-31", null);
+    await localTodoStore.updateTodoFields(todo.id, { recurrence: "monthly" });
+    const dues: string[] = [];
+    let id = todo.id;
+    for (const day of [31, 28 + 28, 28 + 31 + 31]) {
+      vi.setSystemTime(new Date(2026, 0, day, 10, 0));
+      const result = await localTodoStore.toggleTodoDone(id, true);
+      dues.push(result.followUp?.due_date ?? "keine");
+      id = result.followUp?.id ?? id;
+    }
+    expect(dues).toEqual(["2026-02-28", "2026-03-31", "2026-04-30"]);
+  });
+
+  it("verschiebt den Anker mit der Faelligkeit einer wiederkehrenden Aufgabe", async () => {
+    const todo = await localTodoStore.addTodo("Miete", "2026-11-30", null);
+    await localTodoStore.updateTodoFields(todo.id, { recurrence: "monthly" });
+    await localTodoStore.updateTodoFields(todo.id, { dueDate: "2026-11-15" });
+    const result = await localTodoStore.toggleTodoDone(todo.id, true);
+    expect(result.followUp?.due_date).toBe("2026-12-15");
+  });
+
+  it("gibt den Anker nicht nach aussen", async () => {
+    const todo = await recurring("monthly");
+    expect("recurrence_anchor" in todo).toBe(false);
+    const [listed] = await localTodoStore.listTodos();
+    expect("recurrence_anchor" in listed).toBe(false);
+  });
+
+  it("erledigt bei kaputter Faelligkeit ohne Folgeaufgabe und ohne Wiederholung", async () => {
+    localStorage.setItem(
+      "todolist_todos",
+      JSON.stringify([
+        {
+          id: 1, title: "Kaputt", done: false, status: "todo", created_at: "2026-01-01T00:00:00.000Z",
+          due_date: "2026-02-30", category_id: null, category_name: null, category_color: null,
+          recurrence: "monthly",
+        },
+      ])
+    );
+    const result = await localTodoStore.toggleTodoDone(1, true);
+    expect(result.followUp).toBeUndefined();
+    expect(result.status).toBe("done");
+    expect(result.recurrence).toBeNull();
+    expect(await localTodoStore.listTodos()).toHaveLength(1);
   });
 
   it("laesst das Ergebnis ohne followUp-Schluessel, wenn nichts entsteht", async () => {

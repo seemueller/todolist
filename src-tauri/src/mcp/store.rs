@@ -765,16 +765,19 @@ pub async fn create_todo(pool: &Pool<Sqlite>, new: NewTodo<'_>) -> Result<Todo, 
     // und Z, das `new Date().toISOString()` im Frontend schreibt, und ohne neue
     // Abhaengigkeit.
     let insert = sqlx::query_scalar(
-        "INSERT INTO todos (title, description, done, status, type, created_at, due_date, category_id, recurrence)
-         VALUES (?, ?, 0, 'todo', ?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), ?, ?, ?)
+        "INSERT INTO todos (title, description, done, status, type, created_at, due_date, category_id,
+                            recurrence, recurrence_anchor)
+         VALUES (?, ?, 0, 'todo', ?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), ?, ?, ?, ?)
          RETURNING id",
     )
     .bind(title)
     .bind(description)
     .bind(todo_type)
-    .bind(due_date)
+    .bind(due_date.as_deref())
     .bind(category_id)
     .bind(recurrence)
+    // Ankertag: der Tag der Faelligkeit (`nextRecurrenceAnchor`).
+    .bind(recurrence.and_then(|_| recurrence::anchor_of(due_date.as_deref())))
     .fetch_one(&mut *tx)
     .await;
     let id: i64 = match insert {
@@ -951,6 +954,15 @@ pub async fn update_todo_reporting(
     if update.recurrence.is_some() {
         assignments.push("recurrence = ?");
     }
+    let anchor = recurrence::next_recurrence_anchor(
+        existing.due_date.as_deref(),
+        existing.recurrence.is_some(),
+        due_date.as_ref().map(|d| d.as_deref()),
+        update.recurrence.as_ref().map(|r| r.as_deref()),
+    );
+    if anchor.is_some() {
+        assignments.push("recurrence_anchor = ?");
+    }
 
     let new_tags = update.tags.as_deref().map(tags::normalize_tags);
 
@@ -1003,6 +1015,9 @@ pub async fn update_todo_reporting(
         }
         if let Some(value) = &update.recurrence {
             query = query.bind(value.clone());
+        }
+        if let Some(anchor) = anchor {
+            query = query.bind(anchor);
         }
         match query.bind(existing.id).execute(&mut *tx).await {
             Ok(result) => result.rows_affected(),
@@ -1267,7 +1282,7 @@ async fn resolve_bookable_todo(pool: &Pool<Sqlite>, id: i64) -> Result<String, S
     }
 }
 
-/// Muss dem echten Schema nach Migration 19 entsprechen -- insbesondere
+/// Muss dem echten Schema nach Migration 20 entsprechen -- insbesondere
 /// `categories.name` mit `UNIQUE COLLATE NOCASE` und `time_slots` OHNE
 /// Fremdschluessel auf die Kategorie. Ein Testschema, das vom echten
 /// abweicht, ist der Grund, warum das ON DELETE CASCADE aus Migration 7
@@ -1302,7 +1317,8 @@ pub(crate) const SCHEMA: &[&str] = &[
         board_order REAL NOT NULL DEFAULT 0,
         type TEXT NOT NULL DEFAULT 'task',
         completed_at TEXT DEFAULT NULL,
-        recurrence TEXT DEFAULT NULL
+        recurrence TEXT DEFAULT NULL,
+        recurrence_anchor INTEGER DEFAULT NULL
     );",
     "CREATE TABLE todo_tags (
         todo_id INTEGER NOT NULL REFERENCES todos(id) ON DELETE CASCADE,
@@ -3399,5 +3415,70 @@ mod tests {
         let cleared = update_todo_reporting(&pool, todo.id, both).await.expect("both cleared");
         assert_eq!(cleared.todo.due_date, None);
         assert_eq!(cleared.todo.recurrence, None);
+    }
+
+    async fn anchor(pool: &Pool<Sqlite>, id: i64) -> Option<i64> {
+        sqlx::query_scalar("SELECT recurrence_anchor FROM todos WHERE id = ?")
+            .bind(id)
+            .fetch_one(pool)
+            .await
+            .expect("anchor")
+    }
+
+    #[tokio::test]
+    async fn the_anchor_follows_recurrence_and_due_date_changes() {
+        let pool = setup().await;
+        let todo = create_todo(
+            &pool,
+            NewTodo {
+                title: "Reisekosten",
+                due_date: Some("2999-01-31"),
+                recurrence: Some("monthly"),
+                ..Default::default()
+            },
+        )
+        .await
+        .expect("create");
+        assert_eq!(anchor(&pool, todo.id).await, Some(31), "set with the recurrence");
+
+        let moved = TodoUpdate {
+            due_date: Some(Some("2999-02-15".to_string())),
+            ..Default::default()
+        };
+        update_todo_reporting(&pool, todo.id, moved).await.expect("move");
+        assert_eq!(anchor(&pool, todo.id).await, Some(15), "follows the due date");
+
+        let back = TodoUpdate {
+            due_date: Some(Some("2999-01-31".to_string())),
+            ..Default::default()
+        };
+        update_todo_reporting(&pool, todo.id, back).await.expect("back");
+        let finished = update_todo_reporting(&pool, todo.id, done()).await.expect("done");
+        let follow_up = finished.follow_up.expect("follow-up");
+        assert_eq!(follow_up.due_date.as_deref(), Some("2999-02-28"));
+        assert_eq!(anchor(&pool, follow_up.id).await, Some(31), "inherited");
+        let again = update_todo_reporting(&pool, follow_up.id, done()).await.expect("again");
+        assert_eq!(
+            again.follow_up.expect("next").due_date.as_deref(),
+            Some("2999-03-31"),
+            "back on the 31st after February"
+        );
+
+        let cleared = TodoUpdate {
+            recurrence: Some(None),
+            ..Default::default()
+        };
+        update_todo_reporting(&pool, follow_up.id, cleared).await.expect("clear");
+        assert_eq!(anchor(&pool, follow_up.id).await, None);
+
+        let plain = add_todo(&pool, "Einmal", Some("2999-01-10"), None, None, None)
+            .await
+            .expect("add");
+        let moved = TodoUpdate {
+            due_date: Some(Some("2999-01-12".to_string())),
+            ..Default::default()
+        };
+        update_todo_reporting(&pool, plain.id, moved).await.expect("move plain");
+        assert_eq!(anchor(&pool, plain.id).await, None, "a one-off todo has no anchor");
     }
 }

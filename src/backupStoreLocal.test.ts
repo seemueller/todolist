@@ -24,6 +24,7 @@ function data(): BackupData {
         deleted_at: null,
         completed_at: "2026-11-29T08:00:00.000Z",
         recurrence: "monthly",
+        recurrence_anchor: null,
       },
       {
         id: 11,
@@ -39,6 +40,7 @@ function data(): BackupData {
         deleted_at: "2026-11-01T10:00:00.000Z",
         completed_at: null,
         recurrence: null,
+        recurrence_anchor: null,
       },
     ],
     time_slots: [{ date: "2026-11-30", slot: 32, category_id: 1, note: "Call", todo_id: 11 }],
@@ -86,6 +88,31 @@ describe("localBackupStore", () => {
   it("exportiert, was es importiert hat -- samt Papierkorb-Zeitstempel", async () => {
     await localBackupStore.importData(data());
     expect(await localBackupStore.exportData()).toEqual(data());
+  });
+
+  it("traegt den Ankertag durch Import und Export", async () => {
+    const withAnchor = data();
+    withAnchor.todos[0].recurrence_anchor = 31;
+    await localBackupStore.importData(withAnchor);
+    expect((await localBackupStore.exportData()).todos[0].recurrence_anchor).toBe(31);
+  });
+
+  it("exportiert eine Wiederholung ohne Faelligkeit nicht -- wie der SQL-Export", async () => {
+    localStorage.setItem(
+      "todolist_todos",
+      JSON.stringify([
+        {
+          id: 1, title: "Ohne Datum", done: false, status: "todo", created_at: "2026-01-01T00:00:00.000Z",
+          due_date: null, category_id: null, category_name: null, category_color: null,
+          recurrence: "weekly", recurrence_anchor: 4,
+        },
+      ])
+    );
+    const exported = await localBackupStore.exportData();
+    expect(exported.todos[0]).toMatchObject({ recurrence: null, recurrence_anchor: null });
+    // Sonst lehnte der eigene Import die Datei ab.
+    const text = serializeBackup(buildBackupFile(exported, "test", new Date()));
+    expect(parseBackup(text).todos[0].recurrence).toBeNull();
   });
 
   it("liefert eine Datei, die der eigene Import annimmt", async () => {

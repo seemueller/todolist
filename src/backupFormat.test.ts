@@ -33,6 +33,7 @@ function sample(): BackupData {
         deleted_at: null,
         completed_at: null,
         recurrence: "weekly",
+        recurrence_anchor: null,
       },
       {
         id: 11,
@@ -48,6 +49,7 @@ function sample(): BackupData {
         deleted_at: "2026-11-01T10:00:00.000Z",
         completed_at: "2026-10-31T09:00:00.000Z",
         recurrence: null,
+        recurrence_anchor: null,
       },
     ],
     time_slots: [
@@ -139,6 +141,7 @@ describe("parseBackup", () => {
       due_date: null,
       completed_at: null,
       recurrence: null,
+      recurrence_anchor: null,
     });
     expect(data.time_slots[0].todo_id).toBeNull();
     expect(data.categories[0].time_kind).toBe("internal");
@@ -177,6 +180,15 @@ describe("parseBackup", () => {
     const b = rawFile();
     (b.todos as Record<string, unknown>[])[0].due_date = null;
     expectError(JSON.stringify(b), /Aufgabe 1: eine wiederkehrende Aufgabe braucht eine Fälligkeit/);
+  });
+
+  it("liest den Ankertag und lehnt einen ausserhalb von 1-31 ab", () => {
+    const a = rawFile();
+    (a.todos as Record<string, unknown>[])[0].recurrence_anchor = 31;
+    expect(parseBackup(JSON.stringify(a)).todos[0].recurrence_anchor).toBe(31);
+    const b = rawFile();
+    (b.todos as Record<string, unknown>[])[0].recurrence_anchor = 32;
+    expectError(JSON.stringify(b), /Aufgabe 1: "recurrence_anchor" muss ein Tag zwischen 1 und 31 sein/);
   });
 
   it("lehnt kaputtes JSON ab", () => {

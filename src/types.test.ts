@@ -1,7 +1,9 @@
 import { describe, it, expect } from "vitest";
 import {
   nextDueDate,
+  nextRecurrenceAnchor,
   toRecurrence,
+  toRecurrenceAnchor,
   fromRow,
   fromCategoryRow,
   TodoRow,
@@ -507,15 +509,58 @@ describe("normalizeTag", () => {
 // muessen dieselbe Folgeaufgabe erzeugen.
 const RECURRENCE_CASES = JSON.parse(
   readFileSync(new NodeURL("../src-tauri/src/recurrence_cases.json", import.meta.url), "utf8")
-) as { due: string | null; recurrence: string; today: string; next: string | null }[];
+) as {
+  due: string | null;
+  recurrence: string;
+  anchor: number | null;
+  today: string;
+  next: string | null;
+}[];
 
 describe("nextDueDate", () => {
   it.each(RECURRENCE_CASES)(
-    "$recurrence ab $due am $today -> $next",
-    ({ due, recurrence, today, next }) => {
-      expect(nextDueDate(due, recurrence, today)).toBe(next);
+    "$recurrence ab $due (Anker $anchor) am $today -> $next",
+    ({ due, recurrence, anchor, today, next }) => {
+      expect(nextDueDate(due, recurrence, today, anchor)).toBe(next);
     }
   );
+
+  it("wandert mit Anker nicht zum Monatsende", () => {
+    let due = "2026-01-31";
+    const seen: string[] = [];
+    for (let i = 0; i < 4; i++) {
+      due = nextDueDate(due, "monthly", due, 31) as string;
+      seen.push(due);
+    }
+    expect(seen).toEqual(["2026-02-28", "2026-03-31", "2026-04-30", "2026-05-31"]);
+  });
+});
+
+describe("nextRecurrenceAnchor", () => {
+  const plain = { due_date: "2026-01-31", recurrence: null };
+  const monthly = { due_date: "2026-01-31", recurrence: "monthly" as const };
+
+  it("setzt den Anker, wenn eine Wiederholung gesetzt wird", () => {
+    expect(nextRecurrenceAnchor(plain, { recurrence: "monthly" })).toBe(31);
+    expect(nextRecurrenceAnchor(plain, { recurrence: "monthly", dueDate: "2026-02-15" })).toBe(15);
+  });
+
+  it("folgt einer geaenderten Faelligkeit nur bei wiederkehrenden Aufgaben", () => {
+    expect(nextRecurrenceAnchor(monthly, { dueDate: "2026-03-30" })).toBe(30);
+    expect(nextRecurrenceAnchor(plain, { dueDate: "2026-03-30" })).toBeUndefined();
+  });
+
+  it("leert ihn mit der Wiederholung und laesst ihn sonst stehen", () => {
+    expect(nextRecurrenceAnchor(monthly, { recurrence: null })).toBeNull();
+    expect(nextRecurrenceAnchor(monthly, {})).toBeUndefined();
+  });
+
+  it("liest gespeicherte Werte streng", () => {
+    expect(toRecurrenceAnchor(31)).toBe(31);
+    expect(toRecurrenceAnchor(0)).toBeNull();
+    expect(toRecurrenceAnchor(2.5)).toBeNull();
+    expect(toRecurrenceAnchor("5")).toBeNull();
+  });
 });
 
 describe("toRecurrence", () => {

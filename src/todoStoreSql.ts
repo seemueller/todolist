@@ -16,6 +16,7 @@ import {
   categoryNameKey,
   canonicalCategoryName,
   normalizeTags,
+  anchorOf,
 } from "./types";
 import { invoke } from "@tauri-apps/api/core";
 import { getDb } from "./sqlClient";
@@ -112,6 +113,31 @@ function updateTodoCategory(id: number, categoryId: number | null): Promise<Todo
   return updateColumn(id, "UPDATE todos SET category_id = $1 WHERE id = $2", [categoryId]);
 }
 
+/**
+ * `nextRecurrenceAnchor` aus types.ts als Teil desselben UPDATE. Den Stand
+ * davor kennt hier nur die Datenbank -- rechts vom "=" stehen in SQLite die
+ * alten Werte, darum entscheidet ein CASE ueber die alte `recurrence` bzw.
+ * liest den Tag aus der alten `due_date`. Wer die Regel aendert, aendert sie
+ * hier, in types.ts und in `recurrence::next_recurrence_anchor`.
+ */
+function setRecurrenceAnchor(patch: TodoFieldsPatch, params: unknown[], assignments: string[]): void {
+  if (patch.recurrence === null) {
+    assignments.push("recurrence_anchor = NULL");
+  } else if (patch.recurrence !== undefined) {
+    if (patch.dueDate !== undefined) {
+      params.push(anchorOf(patch.dueDate));
+      assignments.push(`recurrence_anchor = $${params.length}`);
+    } else {
+      assignments.push("recurrence_anchor = CAST(substr(due_date, 9, 2) AS INTEGER)");
+    }
+  } else if (patch.dueDate !== undefined) {
+    params.push(anchorOf(patch.dueDate));
+    assignments.push(
+      `recurrence_anchor = CASE WHEN recurrence IS NOT NULL THEN $${params.length} ELSE recurrence_anchor END`
+    );
+  }
+}
+
 // Ein einziges UPDATE, keine Folge von Einzelanweisungen: der Pool kann
 // zwischen zwei Aufrufen die Verbindung wechseln, BEGIN und COMMIT waeren
 // also keine Transaktion (siehe AGENTS.md). Ein UPDATE ist fuer sich atomar.
@@ -130,6 +156,7 @@ async function updateTodoFields(id: number, patch: TodoFieldsPatch): Promise<Tod
   if (patch.dueDate !== undefined) set("due_date", patch.dueDate);
   if (patch.categoryId !== undefined) set("category_id", patch.categoryId);
   if (patch.recurrence !== undefined) set("recurrence", patch.recurrence);
+  setRecurrenceAnchor(patch, params, assignments);
 
   const db = await getDb();
   // Kein UPDATE ohne SET-Liste, das waere ein Syntaxfehler -- ein Patch nur
