@@ -15,23 +15,36 @@ export interface MarkdownProps {
   /** Der Quelltext. Leer heisst: nichts rendern, der Aufrufer zeigt seinen Leerzustand. */
   text: string;
   className?: string;
+  /** Macht die Haken einer Checkliste anklickbar. Bekommt den Index des
+   *  Punktes in Lesereihenfolge -- derselbe, den `toggleChecklistItem`
+   *  erwartet. Ohne Angabe bleiben die Haken reine Anzeige. */
+  onToggleTask?: (index: number) => void;
+}
+
+/** Laufende Nummer der Checklistenpunkte waehrend eines Renderlaufs. */
+interface RenderContext {
+  taskIndex: number;
+  onToggleTask?: (index: number) => void;
 }
 
 /** Im Fenster steht bereits eine `<h2>`; die Ueberschriften des Textes
  *  ordnen sich darunter ein, statt sie zu wiederholen. */
 const HEADING_TAG = { 1: "h3", 2: "h4", 3: "h5" } as const;
 
-export function Markdown({ text, className }: MarkdownProps) {
+export function Markdown({ text, className, onToggleTask }: MarkdownProps) {
   if (text.trim() === "") return null;
   const blocks = parseMarkdown(text);
+  // Die Bloecke werden in Lesereihenfolge gerendert, auch durch Zitate
+  // hindurch -- genau die Reihenfolge von `checklistItems`.
+  const context: RenderContext = { taskIndex: 0, onToggleTask };
   return (
     <div className={className ? `markdown ${className}` : "markdown"}>
-      {blocks.map((block, index) => renderBlock(block, index))}
+      {blocks.map((block, index) => renderBlock(block, index, context))}
     </div>
   );
 }
 
-function renderBlock(block: Block, key: number): ReactNode {
+function renderBlock(block: Block, key: number, context: RenderContext): ReactNode {
   switch (block.kind) {
     case "heading": {
       const Tag = HEADING_TAG[block.level];
@@ -49,20 +62,14 @@ function renderBlock(block: Block, key: number): ReactNode {
       return <hr key={key} />;
     case "quote":
       return (
-        <blockquote key={key}>{block.blocks.map((inner, i) => renderBlock(inner, i))}</blockquote>
+        <blockquote key={key}>
+          {block.blocks.map((inner, i) => renderBlock(inner, i, context))}
+        </blockquote>
       );
     case "list": {
       const items = block.items.map((item, i) => (
         <li key={i} className={item.checked === null ? undefined : "markdown-task"}>
-          {item.checked !== null && (
-            <span
-              className={item.checked ? "markdown-check checked" : "markdown-check"}
-              role="img"
-              aria-label={item.checked ? "erledigt" : "offen"}
-            >
-              {item.checked && <CheckIcon size={12} />}
-            </span>
-          )}
+          {item.checked !== null && renderCheck(item.checked, item.children, context)}
           <span>{renderInlines(item.children)}</span>
         </li>
       ));
@@ -83,6 +90,55 @@ function renderBlock(block: Block, key: number): ReactNode {
       );
     }
   }
+}
+
+function renderCheck(checked: boolean, children: Inline[], context: RenderContext): ReactNode {
+  const index = context.taskIndex;
+  context.taskIndex += 1;
+  const className = checked ? "markdown-check checked" : "markdown-check";
+  const { onToggleTask } = context;
+
+  if (!onToggleTask) {
+    return (
+      <span className={className} role="img" aria-label={checked ? "erledigt" : "offen"}>
+        {checked && <CheckIcon size={12} />}
+      </span>
+    );
+  }
+
+  return (
+    <button
+      type="button"
+      role="checkbox"
+      aria-checked={checked}
+      aria-label={plainText(children).trim() || `Punkt ${index + 1}`}
+      className={className}
+      onClick={(e) => {
+        // Der Klick gehoert dem Haken, nicht der Flaeche dahinter.
+        e.stopPropagation();
+        onToggleTask(index);
+      }}
+    >
+      {checked && <CheckIcon size={12} />}
+    </button>
+  );
+}
+
+/** Der Text eines Punktes ohne Auszeichnung -- als Name der Checkbox. */
+function plainText(nodes: Inline[]): string {
+  return nodes
+    .map((node) => {
+      switch (node.kind) {
+        case "text":
+        case "code":
+          return node.text;
+        case "break":
+          return " ";
+        default:
+          return plainText(node.children);
+      }
+    })
+    .join("");
 }
 
 function renderInlines(nodes: Inline[]): ReactNode {

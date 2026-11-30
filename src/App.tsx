@@ -46,7 +46,7 @@ import {
 import { isTauri } from "./sqlClient";
 import type { TodoFieldsPatch } from "./storeTypes";
 import { matchesTagFilter, type TagFilter } from "./tagFilter";
-import { CATEGORY_COLORS, Category, TODO_TYPE_LABELS, computeBoardOrder, matchesSearch, needsRebalance, normalizeTags, rebalanceBoardOrders, sortBoardTodos, sortCategories, sortTodos, type TimeKind, Todo, TodoStatus, type TodoType } from "./types";
+import { CATEGORY_COLORS, Category, TODO_TYPE_LABELS, computeBoardOrder, matchesSearch, isDueToday, isDueUpcoming, isOverdue, needsRebalance, normalizeTags, rebalanceBoardOrders, sortBoardTodos, sortCategories, sortTodos, type TimeKind, Todo, TodoStatus, type TodoType } from "./types";
 import { APP_VERSION, CHANGELOG } from "./version";
 import { readableInk } from "./contrast";
 import { CustomTitleBar } from "./CustomTitleBar";
@@ -54,6 +54,8 @@ import { McpSettings } from "./McpSettings";
 import { TimeTrackingView } from "./TimeTrackingView";
 import { TagFilterEditor } from "./TagFilterEditor";
 import { TodoDetailModal } from "./TodoDetailModal";
+import { ReminderSettings } from "./ReminderSettings";
+import { useDueReminder } from "./useDueReminder";
 import { TrashModal } from "./TrashModal";
 import { SHORTCUTS, VIEW_SHORTCUT_KEYS, useShortcuts } from "./useShortcuts";
 
@@ -66,8 +68,10 @@ const VIEW_OPTIONS: { mode: ViewMode; label: string; Icon: typeof ListViewIcon }
   { mode: "kanban", label: "Brett", Icon: BoardViewIcon },
   { mode: "time", label: "Zeit", Icon: ClockViewIcon },
 ];
+import { descriptionPreview } from "./markdown";
 import {
   BoardViewIcon,
+  ChecklistBadge,
   CategoryBadge,
   CATEGORY_BADGE_FALLBACK,
   CategorySelect,
@@ -106,27 +110,6 @@ import "./App.css";
 const LIST_VISIBLE_TAGS = 3;
 
 type DueDateFilter = "all" | "today" | "overdue" | "upcoming" | "none";
-
-function todayStr(): string {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-}
-
-function isDueToday(dueDate: string | null): boolean {
-  if (!dueDate) return false;
-  return dueDate === todayStr();
-}
-
-function isOverdue(dueDate: string | null): boolean {
-  if (!dueDate) return false;
-  return dueDate < todayStr();
-}
-
-function isDueUpcoming(dueDate: string | null): boolean {
-  if (!dueDate) return false;
-  const today = todayStr();
-  return dueDate > today;
-}
 
 function formatDate(dueDate: string): string {
   const [y, m, d] = dueDate.split("-").map(Number);
@@ -176,6 +159,8 @@ function App({ migrationError = null }: AppProps) {
   const [newCategoryId, setNewCategoryId] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(migrationError);
+  // Systembenachrichtigung zu faelligen Aufgaben; erst, wenn die Liste geladen ist.
+  useDueReminder(loading ? null : todos);
   // Die zuletzt geloeschte Aufgabe, solange das Rueckgaengig angeboten wird.
   // Nur eine: das naechste Loeschen ersetzt den Eintrag, statt Hinweise zu
   // stapeln. Kein Timer -- nichts verschwindet, waehrend jemand hinsieht.
@@ -1140,6 +1125,8 @@ function App({ migrationError = null }: AppProps) {
                   </DueDateBadge>
                 )}
 
+                <ChecklistBadge description={todo.description} />
+
                 <TypeBadge type={todo.type} />
 
                 {todo.tags.length > 0 && (
@@ -1328,17 +1315,18 @@ function App({ migrationError = null }: AppProps) {
                         >
                           <span className="kanban-card-title">{todo.title}</span>
 
-                          {/* Der Umbruch wird fuer die Vorschau zum Leerzeichen, damit
-                              -webkit-line-clamp zwei Zeilen Text zeigt statt zwei Zeilen
-                              bis zum ersten Umbruch. */}
+                          {/* Die Vorschau ist eine Zeile ohne Markdown-Marker (Liste, Haken,
+                              Ueberschrift): so zeigt -webkit-line-clamp zwei Zeilen Text statt
+                              zwei Zeilen bis zum ersten Umbruch oder lauter "- [ ]". */}
                           {todo.description && (
                             <p className="kanban-card-description">
-                              {todo.description.replace(/\s*\n+\s*/g, " ")}
+                              {descriptionPreview(todo.description)}
                             </p>
                           )}
 
                           <div className="kanban-card-meta">
                             <TypeBadge variant="kanban" type={todo.type} />
+                            <ChecklistBadge variant="kanban" description={todo.description} />
                             {todo.due_date && (
                               <DueDateBadge variant="kanban" overdue={overdue} today={today && !todo.done}>
                                 {formatDate(todo.due_date)}
@@ -1431,9 +1419,8 @@ function App({ migrationError = null }: AppProps) {
             type="button"
             className="mcp-btn"
             onClick={() => setShowMcp(true)}
-            aria-label="MCP-Server"
           >
-            MCP
+            Einstellungen
           </button>
           <button
             type="button"
@@ -1468,9 +1455,10 @@ function App({ migrationError = null }: AppProps) {
         />
       )}
 
-      {/* MCP-Server: Status, Token und die Zeile fuer den Client */}
+      {/* Einstellungen: Erinnerung, dann MCP-Server (Status, Token, Client-Zeile) */}
       {showMcp && (
-        <Modal variant="category" title="MCP-Server" onClose={closeMcp} closeLabel="Schließen">
+        <Modal variant="category" title="Einstellungen" onClose={closeMcp} closeLabel="Schließen">
+          <ReminderSettings />
           <McpSettings />
         </Modal>
       )}

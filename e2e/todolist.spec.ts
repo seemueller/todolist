@@ -136,6 +136,26 @@ test.describe("TodoList App", () => {
     await expect(todoItem).toHaveClass(/type-story/);
   });
 
+  test("hakt eine Checkliste im Detailfenster ab und zeigt den Fortschritt", async ({ page }) => {
+    await page.getByPlaceholder(/Was steht an/i).fill("Einkauf");
+    await page.getByRole("button", { name: /Aufgabe hinzufügen/i }).click();
+
+    await page.getByText("Einkauf").dblclick();
+    await page.locator("#todo-detail-description").fill("- [ ] Milch\n- [ ] Brot");
+    await page.getByRole("button", { name: "Sichern" }).click();
+
+    const badge = page.locator(".todo-list li").first().locator(".checklist-badge");
+    await expect(badge).toHaveText("0/2");
+
+    await page.getByText("Einkauf").dblclick();
+    const milch = page.getByRole("checkbox", { name: "Milch" });
+    await milch.click();
+    await expect(milch).toHaveAttribute("aria-checked", "true");
+    // Der Klick bleibt im Lesemodus und speichert sofort.
+    await expect(page.locator("#todo-detail-description")).toHaveCount(0);
+    await expect(badge).toHaveText("1/2");
+  });
+
   test("shows remaining count correctly", async ({ page }) => {
     const input = page.getByPlaceholder(/Was steht an/i);
     const addButton = page.getByRole("button", { name: /Aufgabe hinzufügen/i });

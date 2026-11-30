@@ -53,6 +53,9 @@ export type { TypeFilterBarProps, TypeFilterValue } from "./TypeFilterBar";
 export { TagFilterSelect } from "./TagFilterSelect";
 export type { TagFilterSelectProps } from "./TagFilterSelect";
 
+export { ChecklistBadge } from "./ChecklistBadge";
+export type { ChecklistBadgeProps, ChecklistBadgeVariant } from "./ChecklistBadge";
+
 export { DueDateBadge } from "./DueDateBadge";
 export type { BadgeVariant, DueDateBadgeProps } from "./DueDateBadge";
 

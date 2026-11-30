@@ -14,6 +14,7 @@ import { useState } from "react";
 import type { KeyboardEvent } from "react";
 import { Category, Todo, draftTags, normalizeTags, type TodoType } from "./types";
 import type { TodoFieldsPatch } from "./storeTypes";
+import { toggleChecklistItem } from "./markdown";
 import { loadTodoModalSize, saveTodoModalSize } from "./listPrefs";
 import { TagInput } from "./TagInput";
 import {
@@ -52,7 +53,10 @@ export function TodoDetailModal({
   // wuerde aber jedes Feld, das der Nutzer nie angefasst hat, als "geaendert"
   // ansehen, sobald es sich von aussen bewegt -- und die fremde Aenderung mit
   // dem alten Entwurfswert stillschweigend ueberschreiben.
-  const [original] = useState(todo);
+  // Einzige Ausnahme vom Einfrieren: ein Haken der Checkliste wird sofort
+  // gespeichert (`handleToggleTask`), und der Ausgangsstand zieht diese eine
+  // gespeicherte Beschreibung nach.
+  const [original, setOriginal] = useState(todo);
   const [title, setTitle] = useState(todo.title);
   const [description, setDescription] = useState(todo.description);
   const [type, setType] = useState<TodoType>(todo.type);
@@ -139,6 +143,33 @@ export function TodoDetailModal({
     }
   }
 
+  /**
+   * Ein Klick auf einen Haken der Checkliste im Lesemodus. Gespeichert wird
+   * sofort und nur die Beschreibung, das Fenster bleibt offen und im
+   * Lesemodus -- abhaken soll so leicht sein wie in der Liste das Erledigen.
+   *
+   * Hat der Nutzer die Beschreibung schon bearbeitet und nicht gesichert,
+   * aendert der Klick nur den Entwurf: sofort zu speichern naehme den
+   * ungesicherten Text ungefragt mit. Er geht dann mit "Sichern" hinaus.
+   */
+  async function handleToggleTask(index: number) {
+    const previous = description;
+    const next = toggleChecklistItem(previous, index);
+    if (next === previous) return;
+    setDescription(next);
+    if (previous !== original.description) return;
+
+    setOriginal((o) => ({ ...o, description: next }));
+    try {
+      await onSave(todo.id, { description: next });
+    } catch (err) {
+      // Zurueck auf den gespeicherten Stand; der Haken springt zurueck.
+      setDescription(previous);
+      setOriginal((o) => ({ ...o, description: previous }));
+      setError(String(err));
+    }
+  }
+
   // Enter gehoert im Textfeld dem Zeilenumbruch, Strg+Enter sichert.
   function handleKeyDown(e: KeyboardEvent<HTMLElement>) {
     if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
@@ -210,7 +241,7 @@ export function TodoDetailModal({
               {description.trim() === "" ? (
                 <p className="muted">Keine Beschreibung</p>
               ) : (
-                <Markdown text={description} />
+                <Markdown text={description} onToggleTask={(index) => void handleToggleTask(index)} />
               )}
             </div>
           )}

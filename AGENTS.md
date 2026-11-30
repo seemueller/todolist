@@ -65,8 +65,9 @@ diese Klasse setzen, sonst schalten `1`/`2`/`3` dahinter die Ansicht um.
 - `src/TagInput.test.tsx` — die Tag-Eingabe des Detailfensters
 - `src/TagFilterEditor.test.tsx` — der Editor für Tag-Filter
 - `src/tagFilter.test.ts` — Tag-Filter: Regeln, Verknüpfung, Lesen aus `localStorage`
-- `src/markdown.test.ts` — the markdown parser for the description (blocks and inline)
-- `src/ui/Markdown.test.tsx` — the renderer: elements, not HTML — raw markup stays text
+- `src/markdown.test.ts` — the markdown parser for the description (blocks and inline), Checklisten (`checklistProgress`, `toggleChecklistItem` — `- [ ]` im Codeblock zählt nicht) und `descriptionPreview` für die Brett-Karte
+- `src/ui/Markdown.test.tsx` — the renderer: elements, not HTML — raw markup stays text; anklickbare Haken mit `onToggleTask`
+- `src/ui/ChecklistBadge.test.tsx` — der Fortschritt „2/5" in Zeile und Karte
 - `src/ui/TypeBadge.test.tsx` — das Badge des Aufgabentyps: Farbklasse statt Inline-Style
 - `src/ui/TypeSelect.test.tsx` — das Auswahlfeld des Aufgabentyps
 - `src/ui/TagChip.test.tsx` — das Tag-Etikett
@@ -80,6 +81,10 @@ diese Klasse setzen, sonst schalten `1`/`2`/`3` dahinter die Ansicht um.
 - `src/migrateLocalStorage.test.ts` — the one-shot localStorage → SQLite migration
 - `src/listPrefs.test.ts` — the list view's preferences in `localStorage`
 - `src/useShortcuts.test.tsx` — Tastenkürzel: `resolveShortcut` (welche Taste wann) und der Hook gegen `document`
+- `src/dueReminder.test.ts` — Erinnerung an fällige Aufgaben: Auswahl, Text, „heute schon geprüft?"
+- `src/useDueReminder.test.ts` — der Takt der Erinnerung (Fake-Timer, `notify` als Stub)
+- `src/notify.test.ts` — die Schicht um `plugin-notification`: Browser, Erlaubnis, Ausfall
+- `src/ReminderSettings.test.tsx` — der Schalter im Einstellungs-Popup
 - `e2e/todolist.spec.ts` — Playwright end-to-end tests against the dev server
 - `e2e/timetracking.spec.ts` — Playwright end-to-end tests for the time tracking view
 
@@ -100,7 +105,9 @@ Interfaces aus `src/storeTypes.ts`.
 **Oberflächen-Vorlieben gehören nicht in den Store.** Was nur die Ansicht betrifft
 — der Statusfilter der Liste (`todolist.statusFilter`) und ihr Typfilter
 (`todolist.typeFilter`) — sowie die gespeicherten Tag-Filter
-(`todolist.tagFilters`) und der gewählte (`todolist.activeTagFilter`) — liegt in
+(`todolist.tagFilters`) und der gewählte (`todolist.activeTagFilter`) sowie Schalter und Tagesmerker der
+Fälligkeits-Erinnerung (`todolist.dueReminder`, `todolist.dueReminderLastDay`)
+— liegt in
 `localStorage` und wird über `src/listPrefs.ts` gelesen und geschrieben, nicht
 über `app_settings`. Sonst müsste das Store-Interface in beiden Backends wachsen
 und das Lesen asynchron werden, womit die Liste beim Start kurz im falschen
@@ -148,6 +155,14 @@ beide Seiten und die Tabelle. `updateTodoFields` mit `tags` ist im SQL-Store
 bewusst zwei Schritte (UPDATE über das Plugin, dann der Command) — die
 Begründung steht in `storeTypes.ts`.
 
+**Fälligkeit** („heute fällig", „überfällig") entscheiden `isDueToday`/`isOverdue`
+in `types.ts` — für Liste, Brett und die Erinnerung. Die **Erinnerung**
+(`src/useDueReminder.ts`, Regeln in `src/dueReminder.ts`) schickt in Tauri über
+`tauri-plugin-notification` höchstens eine Systembenachrichtigung pro
+Kalendertag: beim Start, sonst ab 09:00. Plugin-Crate und npm-Paket stehen beide
+auf 2.4 — ab 2.5 verlangt das Plugin `tauri ^2.12`, das hebt man nur zusammen mit
+Tauri selbst.
+
 ## MCP-Server
 
 Solange die Desktop-App läuft, bietet sie ihre Daten zusätzlich über MCP an:
@@ -174,7 +189,9 @@ Weglassen, `null` und `""` lassen sie unverändert — dieselbe Regel wie bei
 Fälligkeit (`clear_due_date`) und Kategorie (`clear_category`). Ein Feld zugleich
 zu setzen und zu leeren ist ein Tool-Fehler. Der Grund ist Issue #35: `null` als
 Löschbefehl hat Aufgaben die Kategorie und die Fälligkeit gekostet, weil ein
-Modell sein Parameterobjekt vollständig ausfüllt.
+Modell sein Parameterobjekt vollständig ausfüllt. Checklisten (`- [ ]`/`- [x]`)
+sind darin gewöhnlicher Text: wer über MCP einen Punkt abhakt, schreibt die
+Beschreibung mit `[x]` neu — ein eigenes Tool dafür gibt es nicht.
 
 Eine Aufgabe trägt außerdem einen **Typ**: `bug`, `task` oder `story`, Vorgabe
 `task`. `add_todo` nimmt ihn optional, `update_todo` ändert ihn nur, wenn er

@@ -443,3 +443,66 @@ describe("TodoDetailModal tags", () => {
     await waitFor(() => expect(onSave).toHaveBeenCalledWith(7, { tags: ["frontend"] }));
   });
 });
+
+describe("TodoDetailModal Checkliste", () => {
+  const LIST = "```\n- [ ] Beispiel\n```\n- [ ] Milch\n- [x] Brot";
+
+  it("speichert einen Haken sofort, ohne zu schliessen oder umzuschalten", async () => {
+    const { onSave, onClose } = renderModal({ description: LIST });
+
+    fireEvent.click(screen.getByRole("checkbox", { name: "Milch" }));
+
+    await waitFor(() =>
+      expect(onSave).toHaveBeenCalledWith(7, {
+        description: "```\n- [ ] Beispiel\n```\n- [x] Milch\n- [x] Brot",
+      }),
+    );
+    expect(onClose).not.toHaveBeenCalled();
+    expect(screen.getByRole("checkbox", { name: "Milch" })).toHaveAttribute("aria-checked", "true");
+    // Weiter im Lesemodus: kein Textfeld.
+    expect(screen.getByRole("button", { name: "Beschreibung bearbeiten" })).toBeInTheDocument();
+  });
+
+  it("sieht den gespeicherten Haken beim Sichern nicht als Aenderung", async () => {
+    const { onSave, onClose } = renderModal({ description: LIST });
+
+    fireEvent.click(screen.getByRole("checkbox", { name: "Brot" }));
+    await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
+
+    fireEvent.click(screen.getByRole("button", { name: "Sichern" }));
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(onSave).toHaveBeenCalledTimes(1);
+  });
+
+  it("aendert bei ungesichertem Text nur den Entwurf", async () => {
+    const { onSave } = renderModal({ description: "- [ ] a" });
+
+    fireEvent.click(screen.getByRole("button", { name: "Beschreibung bearbeiten" }));
+    fireEvent.change(screen.getByLabelText("Beschreibung"), { target: { value: "- [ ] a\n- [ ] b" } });
+    fireEvent.click(screen.getByRole("button", { name: "Beschreibung lesen" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "b" }));
+
+    expect(screen.getByRole("checkbox", { name: "b" })).toHaveAttribute("aria-checked", "true");
+    expect(onSave).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Sichern" }));
+    await waitFor(() => expect(onSave).toHaveBeenCalledWith(7, { description: "- [ ] a\n- [x] b" }));
+  });
+
+  it("nimmt den Haken zurueck, wenn das Speichern scheitert", async () => {
+    const onSave = vi.fn().mockRejectedValue(new Error("Platte voll"));
+    render(
+      <TodoDetailModal
+        todo={makeTodo({ description: "- [ ] a" })}
+        categories={categories}
+        onSave={onSave}
+        onClose={() => {}}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("checkbox", { name: "a" }));
+
+    expect(await screen.findByText(/Platte voll/)).toBeInTheDocument();
+    expect(screen.getByRole("checkbox", { name: "a" })).toHaveAttribute("aria-checked", "false");
+  });
+});

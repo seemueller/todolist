@@ -407,3 +407,32 @@ export function matchesSearch(
     field.toLocaleLowerCase().includes(needle)
   );
 }
+
+// --- Faelligkeit ---------------------------------------------------------
+//
+// Was "heute faellig" und "ueberfaellig" heisst, steht hier und nur hier: die
+// Liste, das Brett und die Erinnerung (`dueReminder.ts`) fragen dieselben
+// Funktionen. `today` ist ein Parameter, damit Tests und die Erinnerung einen
+// festen Tag hineinreichen koennen; die Vorgabe ist der lokale Kalendertag.
+
+/** Der Kalendertag von `date` in Ortszeit als `YYYY-MM-DD` -- dieselbe Form
+ *  wie `due_date`, also per Stringvergleich vergleichbar. */
+export function todayStr(date: Date = new Date()): string {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+}
+
+export function isDueToday(dueDate: string | null, today: string = todayStr()): boolean {
+  if (!dueDate) return false;
+  return dueDate === today;
+}
+
+/** Nur das Datum; ob die Aufgabe offen ist, prueft der Aufrufer. */
+export function isOverdue(dueDate: string | null, today: string = todayStr()): boolean {
+  if (!dueDate) return false;
+  return dueDate < today;
+}
+
+export function isDueUpcoming(dueDate: string | null, today: string = todayStr()): boolean {
+  if (!dueDate) return false;
+  return dueDate > today;
+}
