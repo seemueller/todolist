@@ -418,6 +418,11 @@ pub struct BookTime {
     /// Notiz fuer den Block, hoechstens 2000 Zeichen und ohne Steuerzeichen.
     /// Ohne Angabe bleibt die Notiz leer.
     pub note: Option<String>,
+    /// Optional: Id der Aufgabe, auf die die Zeit gebucht wird, wie
+    /// "list_todos" sie liefert. Die Aufgabe muss existieren und darf nicht im
+    /// Papierkorb liegen, erledigt sein darf sie. Ohne Angabe wird ohne Aufgabe
+    /// gebucht.
+    pub todo_id: Option<i64>,
 }
 
 // --- Die sieben Tools -------------------------------------------------------
@@ -588,7 +593,7 @@ impl TodoServer {
     }
 
     #[tool(
-        description = "Liefert die Zeitbuchungen einer Woche: jede gebuchte Viertelstunde mit Tag, Uhrzeit und Kategorie, dazu die Summen je Kategorie und die Gesamtdauer. Angegeben wird irgendein Tag der Woche; er wird auf den Montag seiner Woche zurueckgerechnet, wobei der Sonntag noch zur Woche davor gehoert. Der so bestimmte Montag steht im Ergebnis."
+        description = "Liefert die Zeitbuchungen einer Woche: jede gebuchte Viertelstunde mit Tag, Uhrzeit, Kategorie und Notiz sowie der Aufgabe, auf die gebucht ist (todo_id und todo_title; beide null ohne Aufgabe, todo_title null fuer eine endgueltig geloeschte Aufgabe), dazu die Summen je Kategorie und die Gesamtdauer. Angegeben wird irgendein Tag der Woche; er wird auf den Montag seiner Woche zurueckgerechnet, wobei der Sonntag noch zur Woche davor gehoert. Der so bestimmte Montag steht im Ergebnis."
     )]
     async fn get_week_time(
         &self,
@@ -598,7 +603,7 @@ impl TodoServer {
     }
 
     #[tool(
-        description = "Bucht einen zusammenhaengenden Block Arbeitszeit auf eine bestehende Kategorie. Gebucht wird in Viertelstunden: Beginn und Ende muessen auf einer Viertelstunde liegen und werden nicht gerundet, und das Ende gehoert nicht mehr dazu -- 09:00 bis 10:00 ist genau eine Stunde. Bereits gebuchte Viertelstunden in diesem Zeitraum werden ersetzt, alles ausserhalb bleibt unangetastet."
+        description = "Bucht einen zusammenhaengenden Block Arbeitszeit auf eine bestehende Kategorie, wahlweise zugeordnet zu einer Aufgabe (todo_id aus \"list_todos\"). Gebucht wird in Viertelstunden: Beginn und Ende muessen auf einer Viertelstunde liegen und werden nicht gerundet, und das Ende gehoert nicht mehr dazu -- 09:00 bis 10:00 ist genau eine Stunde. Bereits gebuchte Viertelstunden in diesem Zeitraum werden ersetzt, alles ausserhalb bleibt unangetastet."
     )]
     async fn book_time(
         &self,
@@ -629,6 +634,7 @@ impl TodoServer {
                 to_slot,
                 params.category.trim(),
                 non_empty(&params.note),
+                params.todo_id,
             )
             .await,
         )
@@ -1275,6 +1281,7 @@ mod tests {
                 to: "10:00".into(),
                 category: "kundenprojekt".into(),
                 note: Some("Angebot".into()),
+                todo_id: None,
             }))
             .await
             .expect("no protocol error");
@@ -1297,6 +1304,87 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn book_time_books_onto_a_todo_and_names_it() {
+        let (server, pool) = server().await;
+        category(&pool, "Intern").await;
+        let todo: i64 = sqlx::query_scalar(
+            "INSERT INTO todos (title, created_at) VALUES ('Login reparieren', '2026-01-01T00:00:00.000Z') RETURNING id",
+        )
+        .fetch_one(&pool)
+        .await
+        .expect("insert todo");
+        let result = server
+            .book_time(Parameters(super::BookTime {
+                date: "2026-09-02".into(),
+                from: "09:00".into(),
+                to: "09:30".into(),
+                category: "Intern".into(),
+                note: None,
+                todo_id: Some(todo),
+            }))
+            .await
+            .expect("no protocol error");
+        let json = ok_json(&result);
+        assert_eq!(json["todo_id"], todo);
+        assert_eq!(json["todo_title"], "Login reparieren");
+
+        let week = server
+            .get_week_time(Parameters(super::GetWeekTime {
+                date: "2026-09-02".into(),
+            }))
+            .await
+            .expect("no protocol error");
+        let week = ok_json(&week);
+        assert_eq!(week["slots"][0]["todo_id"], todo);
+        assert_eq!(week["slots"][0]["todo_title"], "Login reparieren");
+    }
+
+    #[tokio::test]
+    async fn book_time_reports_an_unknown_todo_as_a_tool_error() {
+        let (server, pool, notifier) = server_with_notifier().await;
+        category(&pool, "Intern").await;
+        let result = server
+            .book_time(Parameters(super::BookTime {
+                date: "2026-09-02".into(),
+                from: "09:00".into(),
+                to: "09:30".into(),
+                category: "Intern".into(),
+                note: None,
+                todo_id: Some(4711),
+            }))
+            .await
+            .expect("an unknown todo is a tool error, not a protocol error");
+        tool_error(&result, "4711");
+        assert_eq!(notified(&notifier), 0, "nothing was written");
+    }
+
+    #[tokio::test]
+    async fn get_week_time_reports_null_without_a_todo() {
+        let (server, pool) = server().await;
+        category(&pool, "Intern").await;
+        server
+            .book_time(Parameters(super::BookTime {
+                date: "2026-09-02".into(),
+                from: "09:00".into(),
+                to: "09:15".into(),
+                category: "Intern".into(),
+                note: None,
+                todo_id: None,
+            }))
+            .await
+            .expect("no protocol error");
+        let week = server
+            .get_week_time(Parameters(super::GetWeekTime {
+                date: "2026-09-02".into(),
+            }))
+            .await
+            .expect("no protocol error");
+        let week = ok_json(&week);
+        assert!(week["slots"][0]["todo_id"].is_null());
+        assert!(week["slots"][0]["todo_title"].is_null());
+    }
+
+    #[tokio::test]
     async fn book_time_reports_a_time_off_the_quarter_hour_as_a_tool_error() {
         let (server, pool) = server().await;
         category(&pool, "Kundenprojekt").await;
@@ -1307,6 +1395,7 @@ mod tests {
                 to: "10:00".into(),
                 category: "Kundenprojekt".into(),
                 note: None,
+                todo_id: None,
             }))
             .await
             .expect("a malformed time is not a protocol error");
@@ -1365,6 +1454,7 @@ mod tests {
                 to: "10:00".into(),
                 category: "Intern".into(),
                 note: None,
+                todo_id: None,
             }))
             .await
             .expect("no protocol error");
@@ -1439,6 +1529,7 @@ mod tests {
                 to: "09:00".into(),
                 category: "Intern".into(),
                 note: None,
+                todo_id: None,
             }))
             .await
             .expect("an empty range is not a protocol error");
@@ -1452,6 +1543,7 @@ mod tests {
                 to: "10:00".into(),
                 category: "Intern".into(),
                 note: None,
+                todo_id: None,
             }))
             .await
             .expect("a malformed time is not a protocol error");
@@ -1514,6 +1606,7 @@ mod tests {
                 to: "09:00".into(),
                 category: "Egal".into(),
                 note: None,
+                todo_id: None,
             }))
             .await
             .expect("no protocol error");
@@ -1526,6 +1619,7 @@ mod tests {
                 to: String::new(),
                 category: String::new(),
                 note: None,
+                todo_id: None,
             }))
             .await
             .expect("no protocol error");
@@ -1586,6 +1680,7 @@ mod tests {
                 to: " 10:00 ".to_string(),
                 category: " Kundenprojekt ".to_string(),
                 note: None,
+                todo_id: None,
             }))
             .await
             .expect("no protocol error");
@@ -1607,6 +1702,7 @@ mod tests {
                 to: "10:00".to_string(),
                 category: "Kundenprojekt".to_string(),
                 note: None,
+                todo_id: None,
             }))
             .await
             .expect("no protocol error");
@@ -1740,6 +1836,7 @@ mod tests {
                 to: "10:00".to_string(),
                 category: "Kundenprojekt".to_string(),
                 note: Some(long(super::MAX_NOTE_CHARS + 1)),
+                todo_id: None,
             }))
             .await
             .expect("no protocol error");
@@ -1767,6 +1864,7 @@ mod tests {
                 to: "09:15".to_string(),
                 category: "Kundenprojekt".to_string(),
                 note: Some(long(super::MAX_NOTE_CHARS)),
+                todo_id: None,
             }))
             .await
             .expect("no protocol error");
@@ -1784,6 +1882,7 @@ mod tests {
                 to: "09:15".to_string(),
                 category: "Kundenprojekt".to_string(),
                 note: Some("Notiz\u{0}mit Null".to_string()),
+                todo_id: None,
             }))
             .await
             .expect("no protocol error");
