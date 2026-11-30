@@ -10,8 +10,26 @@ Eine einfache Desktop-TODO-Listen-Anwendung für Windows, macOS und Linux.
 
 ## Funktionen
 
-- Aufgaben anlegen, bearbeiten, abhaken und löschen
-- Lokale Speicherung in einer SQLite-Datenbank (keine Anmeldung, kein Server nötig)
+- **Liste und Brett:** Aufgaben als Liste mit Filtern (Fälligkeit, Status, Typ,
+  Kategorie) oder als Kanban-Brett mit den Spalten Wartend, Zu tun, In
+  Bearbeitung und Erledigt; Karten per Ziehen verschieben und sortieren.
+- **Kategorien** mit Farbe und Zeitart (Arbeitszeit oder intern).
+- **Typen:** Bug, Task oder Story, farbig an Zeile und Karte.
+- **Tags** an jeder Aufgabe, dazu gespeicherte **Tag-Filter** mit Regeln
+  („hat"/„hat nicht"), gültig für Liste und Brett.
+- **Beschreibung** in Markdown, im Detailfenster gesetzt angezeigt.
+- **Suche** über Titel, Beschreibung und Tags, in Liste und Brett.
+- **Papierkorb und Rückgängig:** Gelöschtes lässt sich sofort zurückholen oder
+  später aus dem Papierkorb wiederherstellen.
+- **Zeiterfassung** im Viertelstundenraster je Woche, mit CSV-Export und
+  Auswertung nach Kategorie.
+- **MCP-Server:** Solange die Desktop-App läuft, können KI-Assistenten Aufgaben
+  und Zeitbuchungen lesen und schreiben (lokal, mit Token). Details in
+  [`AGENTS.md`](AGENTS.md#mcp-server).
+- **Auto-Update** der installierten App, mit Changelog in der App.
+- **Tastenkürzel:** `N` neue Aufgabe, `/` oder `Strg+F` Suche, `1`/`2`/`3`
+  Liste/Brett/Zeit, `?` zeigt die Übersicht.
+- Lokale Speicherung in einer SQLite-Datenbank (keine Anmeldung, kein Server nötig).
 
 ## Oberfläche
 
