@@ -76,6 +76,11 @@ vi.mock("./CustomTitleBar", () => ({
   CustomTitleBar: () => null,
 }));
 
+// Die Zeit-Ansicht hat eigene Tests; hier zaehlt nur, dass sie gezeigt wird.
+vi.mock("./TimeTrackingView", () => ({
+  TimeTrackingView: () => <p>Zeitansicht</p>,
+}));
+
 const todoBase = { description: "", type: "task" as TodoType, tags: [] as string[], due_date: null, category_id: null as number | null, category_name: null as string | null, category_color: null as string | null, status: "todo" as const, board_order: 0 };
 
 const makeTodo = (overrides = {}) => ({
@@ -1871,5 +1876,110 @@ describe("Tag-Filter", () => {
       );
       expect(options).toContain("frontend");
     });
+  });
+});
+
+describe("Suche und Tastenkuerzel", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    handlers.clear();
+    insideTauri = true;
+    localStorage.clear();
+  });
+
+  const todos = [
+    makeTodo({ id: 1, title: "Login hakt", tags: ["bug"] }),
+    makeTodo({ id: 2, title: "Rechnung", description: "Belege aus dem Ordner" }),
+    makeTodo({ id: 3, title: "Backend-Job" }),
+  ];
+
+  async function renderLoaded() {
+    vi.mocked(db.listTodos).mockResolvedValue(todos);
+    render(<App />);
+    await screen.findByText("Login hakt");
+  }
+
+  it("findet in der Liste ueber Beschreibung und Tags", async () => {
+    await renderLoaded();
+    const search = screen.getByLabelText("Suche");
+
+    fireEvent.change(search, { target: { value: "belege" } });
+    expect(screen.getByText("Rechnung")).toBeInTheDocument();
+    expect(screen.queryByText("Login hakt")).not.toBeInTheDocument();
+
+    fireEvent.change(search, { target: { value: "BUG" } });
+    expect(screen.getByText("Login hakt")).toBeInTheDocument();
+    expect(screen.queryByText("Rechnung")).not.toBeInTheDocument();
+  });
+
+  it("teilt den Suchtext mit dem Brett", async () => {
+    await renderLoaded();
+    fireEvent.change(screen.getByLabelText("Suche"), { target: { value: "belege" } });
+    fireEvent.click(screen.getByRole("button", { name: /Zur Ansicht Brett wechseln/i }));
+
+    const board = document.querySelector(".kanban-wrapper") as HTMLElement;
+    expect(within(board).getByText("Rechnung")).toBeInTheDocument();
+    expect(within(board).queryByText("Backend-Job")).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Suche")).toHaveValue("belege");
+  });
+
+  it("wechselt mit 1, 2 und 3 die Ansicht", async () => {
+    await renderLoaded();
+    fireEvent.keyDown(document.body, { key: "2" });
+    expect(document.querySelector(".kanban-wrapper")).not.toBeNull();
+    fireEvent.keyDown(document.body, { key: "3" });
+    expect(screen.getByText("Zeitansicht")).toBeInTheDocument();
+    fireEvent.keyDown(document.body, { key: "1" });
+    expect(document.querySelector(".todo-list")).not.toBeNull();
+  });
+
+  it("nennt das Kuerzel im Tooltip der Ansicht-Knoepfe", async () => {
+    await renderLoaded();
+    expect(screen.getByRole("button", { name: /Zur Ansicht Brett wechseln/i })).toHaveAttribute(
+      "title",
+      "Brett (2)"
+    );
+  });
+
+  it("setzt mit / und Strg+F den Fokus ins Suchfeld", async () => {
+    await renderLoaded();
+    fireEvent.keyDown(document.body, { key: "/" });
+    expect(screen.getByLabelText("Suche")).toHaveFocus();
+
+    fireEvent.keyDown(screen.getByLabelText("Suche"), { key: "Escape" });
+    expect(screen.getByLabelText("Suche")).not.toHaveFocus();
+
+    fireEvent.keyDown(document.body, { key: "f", ctrlKey: true });
+    expect(screen.getByLabelText("Suche")).toHaveFocus();
+  });
+
+  it("springt mit N aus der Zeit-Ansicht ins Eingabefeld der Liste", async () => {
+    await renderLoaded();
+    fireEvent.keyDown(document.body, { key: "3" });
+    fireEvent.keyDown(document.body, { key: "n" });
+    await waitFor(() => expect(screen.getByPlaceholderText("Was steht an?")).toHaveFocus());
+    expect(document.querySelector(".todo-list")).not.toBeNull();
+  });
+
+  it("tippt das Kuerzel nicht, solange ein Feld den Fokus hat", async () => {
+    await renderLoaded();
+    const input = screen.getByPlaceholderText("Was steht an?");
+    input.focus();
+    fireEvent.keyDown(input, { key: "2" });
+    expect(document.querySelector(".kanban-wrapper")).toBeNull();
+  });
+
+  it("zeigt mit ? die Uebersicht und schweigt, solange sie offen ist", async () => {
+    await renderLoaded();
+    fireEvent.keyDown(document.body, { key: "?" });
+    const dialog = screen.getByRole("heading", { name: "Tastenkürzel" }).closest(".changelog-modal") as HTMLElement;
+    expect(within(dialog).getByText("Strg+Shift+L")).toBeInTheDocument();
+    expect(within(dialog).getByText("Ansicht Brett")).toBeInTheDocument();
+
+    fireEvent.keyDown(document.body, { key: "2" });
+    expect(document.querySelector(".kanban-wrapper")).toBeNull();
+
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByRole("heading", { name: "Tastenkürzel" })).not.toBeInTheDocument();
   });
 });

@@ -11,6 +11,7 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 import {
@@ -54,6 +55,7 @@ import { TimeTrackingView } from "./TimeTrackingView";
 import { TagFilterEditor } from "./TagFilterEditor";
 import { TodoDetailModal } from "./TodoDetailModal";
 import { TrashModal } from "./TrashModal";
+import { SHORTCUTS, VIEW_SHORTCUT_KEYS, useShortcuts } from "./useShortcuts";
 
 /** Die drei Ansichten der App. */
 type ViewMode = "list" | "kanban" | "time";
@@ -381,19 +383,48 @@ function App({ migrationError = null }: AppProps) {
   // Der Interceptor selbst wird in main.tsx installiert, noch vor dem ersten
   // Render -- sonst fehlten im Panel genau die Meldungen des Starts.
 
-  useEffect(() => {
-    if (!import.meta.env.DEV) return;
-    // Der globale Typ, nicht Reacts synthetischer: das Ereignis kommt hier
-    // direkt vom document, nicht aus einem JSX-Handler.
-    function handleKey(e: globalThis.KeyboardEvent) {
-      if (e.ctrlKey && e.shiftKey && e.key === "L") {
-        e.preventDefault();
-        setShowDebug((d) => !d);
+  // Tastenkuerzel (src/useShortcuts.ts). Das Zielfeld fuer N und / existiert
+  // in der Zeit-Ansicht nicht: dann erst zur Liste wechseln und nach dem
+  // Render fokussieren -- darum der ausstehende Fokus in einer Ref, die der
+  // Effekt nach dem Ansichtswechsel abholt.
+  const addInputRef = useRef<HTMLInputElement>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const requestFocus = useRef<{ current: HTMLInputElement | null } | null>(null);
+  const [showShortcuts, setShowShortcuts] = useState(false);
+  const closeShortcuts = useCallback(() => setShowShortcuts(false), []);
+
+  const focusField = useCallback(
+    (ref: { current: HTMLInputElement | null }) => {
+      if (ref.current) {
+        ref.current.focus();
+        ref.current.select();
+        return;
       }
-    }
-    document.addEventListener("keydown", handleKey);
-    return () => document.removeEventListener("keydown", handleKey);
-  }, []);
+      // Nur in der Zeit-Ansicht fehlt das Feld: erst nach dem Render der
+      // Liste existiert es; die Ref haelt fest, welches gemeint war.
+      requestFocus.current = ref;
+      setViewMode("list");
+    },
+    []
+  );
+  useEffect(() => {
+    const ref = requestFocus.current;
+    if (!ref?.current) return;
+    requestFocus.current = null;
+    ref.current.focus();
+  }, [viewMode]);
+
+  useShortcuts(
+    {
+      onNew: () => focusField(addInputRef),
+      onSearch: () => focusField(searchInputRef),
+      onView: setViewMode,
+      onHelp: () => setShowShortcuts(true),
+      // Das Debug-Panel gibt es nur im Entwicklungsmodus.
+      onDebug: import.meta.env.DEV ? () => setShowDebug((d) => !d) : undefined,
+    },
+    [addInputRef, searchInputRef]
+  );
 
   const closeChangelog = useCallback(() => setShowChangelog(false), []);
   const closeMcp = useCallback(() => setShowMcp(false), []);
@@ -875,6 +906,7 @@ function App({ migrationError = null }: AppProps) {
   // Tag-Filter. Es steht nie in beiden Ansichten zugleich im DOM.
   const searchInput = (
     <input
+      ref={searchInputRef}
       type="text"
       className="search-input"
       placeholder="Suche in Titel, Beschreibung, Tags …"
@@ -900,7 +932,7 @@ function App({ migrationError = null }: AppProps) {
                 active={viewMode === mode}
                 onClick={() => setViewMode(mode)}
                 aria-label={`Zur Ansicht ${label} wechseln`}
-                title={label}
+                title={`${label} (${VIEW_SHORTCUT_KEYS[mode]})`}
               >
                 <Icon />
                 {label}
@@ -912,6 +944,7 @@ function App({ migrationError = null }: AppProps) {
         {viewMode !== "time" && (
         <form className="add-form" onSubmit={handleAdd}>
           <input
+            ref={addInputRef}
             type="text"
             placeholder="Was steht an?"
             value={newTitle}
@@ -1405,6 +1438,14 @@ function App({ migrationError = null }: AppProps) {
           <button
             type="button"
             className="changelog-btn"
+            onClick={() => setShowShortcuts(true)}
+            title="Tastenkürzel (?)"
+          >
+            Tastenkürzel
+          </button>
+          <button
+            type="button"
+            className="changelog-btn"
             onClick={() => setShowChangelog(true)}
           >
             Changelog
@@ -1431,6 +1472,29 @@ function App({ migrationError = null }: AppProps) {
       {showMcp && (
         <Modal variant="category" title="MCP-Server" onClose={closeMcp} closeLabel="Schließen">
           <McpSettings />
+        </Modal>
+      )}
+
+      {/* Uebersicht der Tastenkuerzel, gespeist aus SHORTCUTS */}
+      {showShortcuts && (
+        <Modal variant="changelog" title="Tastenkürzel" onClose={closeShortcuts} closeLabel="Schließen">
+          <table className="shortcut-table">
+            <tbody>
+              {SHORTCUTS.map(({ keys, label }) => (
+                <tr key={label}>
+                  <td className="shortcut-keys">
+                    {keys.map((k, i) => (
+                      <Fragment key={k}>
+                        {i > 0 && <span className="shortcut-or">oder</span>}
+                        <kbd>{k}</kbd>
+                      </Fragment>
+                    ))}
+                  </td>
+                  <td>{label}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         </Modal>
       )}
 
