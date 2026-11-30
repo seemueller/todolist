@@ -3,7 +3,7 @@ import { render, screen, fireEvent, waitFor, act, within } from "@testing-librar
 import App from "./App";
 import * as db from "./db";
 import { debugLogs, clearDebugLogs, installDebugInterceptor } from "./debug";
-import type { Category, TodoType } from "./types";
+import type { Category, Recurrence, TodoType } from "./types";
 import { ACTIVE_TAG_FILTER_KEY, TAG_FILTERS_KEY } from "./listPrefs";
 
 const invokeMock = vi.fn();
@@ -76,7 +76,7 @@ vi.mock("./CustomTitleBar", () => ({
   CustomTitleBar: () => null,
 }));
 
-const todoBase = { description: "", type: "task" as TodoType, tags: [] as string[], due_date: null, category_id: null as number | null, category_name: null as string | null, category_color: null as string | null, status: "todo" as const, board_order: 0 };
+const todoBase = { description: "", type: "task" as TodoType, tags: [] as string[], due_date: null, category_id: null as number | null, category_name: null as string | null, category_color: null as string | null, status: "todo" as const, board_order: 0, recurrence: null as Recurrence | null };
 
 const makeTodo = (overrides = {}) => ({
   id: 1,
