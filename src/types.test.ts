@@ -25,6 +25,10 @@ import {
   isDueToday,
   isOverdue,
   isDueUpcoming,
+  nextCompletedAt,
+  completedDayKey,
+  formatCompletedAt,
+  TodoStatus,
 } from "./types";
 import { readFileSync } from "node:fs";
 // Aliased wie in migrations.test.ts: jsdom ersetzt das globale URL.
@@ -59,6 +63,7 @@ describe("fromRow", () => {
       type: "task",
       tags: [],
       created_at: "2026-01-01T00:00:00Z",
+      completed_at: null,
       due_date: null,
       category_id: null,
       category_name: null,
@@ -251,6 +256,7 @@ describe("sortTodos", () => {
     type: "task",
     tags: [],
     created_at,
+    completed_at: null,
     due_date: null,
     category_id: null,
     category_name: null,
@@ -357,6 +363,7 @@ describe("sortBoardTodos", () => {
     type: "task",
     tags: [],
     created_at: "2026-01-01T00:00:00.000Z",
+    completed_at: null,
     due_date: null,
     category_id: null,
     category_name: null,
@@ -593,5 +600,87 @@ describe("Faelligkeit", () => {
     expect(isOverdue("2026-11-30", today)).toBe(false);
     expect(isDueUpcoming("2026-12-01", today)).toBe(true);
     expect(isDueToday(null, today) || isOverdue(null, today) || isDueUpcoming(null, today)).toBe(false);
+  });
+});
+
+// Dieselbe Tabelle prueft src-tauri/src/mcp/store.rs -- dort gegen den
+// SQL-Ausdruck aus completed_at.sql in einer echten SQLite. Laeuft eine Seite
+// weg, faellt ihr Test.
+type CompletedCase = {
+  before: TodoStatus;
+  before_completed_at: string | null;
+  after: TodoStatus;
+  expected: "now" | "unchanged" | null;
+};
+const COMPLETED_CASES = JSON.parse(
+  readFileSync(new NodeURL("../src-tauri/src/completed_cases.json", import.meta.url), "utf8")
+) as CompletedCase[];
+
+describe("nextCompletedAt", () => {
+  const NOW = "2026-11-30T13:05:00.000Z";
+
+  it.each(COMPLETED_CASES)(
+    "$before ($before_completed_at) -> $after ergibt $expected",
+    ({ before, before_completed_at, after, expected }) => {
+      const result = nextCompletedAt({ status: before, completed_at: before_completed_at }, after, NOW);
+      const want = expected === "now" ? NOW : expected === "unchanged" ? before_completed_at : null;
+      expect(result).toBe(want);
+    }
+  );
+
+  it("deckt jeden Status als Ziel ab", () => {
+    const targets = new Set(COMPLETED_CASES.map((c) => c.after));
+    expect([...targets].sort()).toEqual(["done", "in_progress", "todo", "waiting"]);
+  });
+});
+
+describe("fromRow mit completed_at", () => {
+  const base: TodoRow = {
+    id: 1,
+    title: "x",
+    done: 1,
+    status: "done",
+    created_at: "2026-11-01T10:00:00.000Z",
+    due_date: null,
+    category_id: null,
+    category_name: null,
+    category_color: null,
+  };
+
+  it("setzt null fuer Eintraege aus der Zeit vor der Spalte", () => {
+    expect(fromRow(base).completed_at).toBeNull();
+  });
+
+  it("uebernimmt einen gesetzten Zeitpunkt", () => {
+    expect(fromRow({ ...base, completed_at: "2026-11-30T13:05:00.000Z" }).completed_at).toBe(
+      "2026-11-30T13:05:00.000Z"
+    );
+  });
+});
+
+describe("completedDayKey", () => {
+  it("liefert den lokalen Kalendertag", () => {
+    // Aus lokalen Bestandteilen gebaut, damit der Test in jeder Zeitzone gilt.
+    const lateEvening = new Date(2026, 10, 30, 23, 30).toISOString();
+    expect(completedDayKey(lateEvening)).toBe("2026-11-30");
+    const earlyMorning = new Date(2026, 11, 1, 0, 15).toISOString();
+    expect(completedDayKey(earlyMorning)).toBe("2026-12-01");
+  });
+
+  it("liefert null ohne Zeitpunkt oder bei Unlesbarem", () => {
+    expect(completedDayKey(null)).toBeNull();
+    expect(completedDayKey("")).toBeNull();
+    expect(completedDayKey("gestern")).toBeNull();
+  });
+});
+
+describe("formatCompletedAt", () => {
+  it("schreibt Datum und Uhrzeit in lokaler Zeit", () => {
+    expect(formatCompletedAt(new Date(2026, 10, 3, 9, 5).toISOString())).toBe("03.11.2026, 09:05");
+  });
+
+  it("liefert null ohne Zeitpunkt", () => {
+    expect(formatCompletedAt(null)).toBeNull();
+    expect(formatCompletedAt("kaputt")).toBeNull();
   });
 });

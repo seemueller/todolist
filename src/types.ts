@@ -44,6 +44,10 @@ export interface Todo {
    *  Leeres Array heisst "keine Tags". */
   tags: string[];
   created_at: string;
+  /** Wann die Aufgabe erledigt wurde, UTC-ISO wie `created_at`. `null` heisst
+   *  offen -- oder erledigt, bevor es diese Spalte gab (Zeitpunkt unbekannt).
+   *  Gepflegt ueber `nextCompletedAt`, nie von Hand. */
+  completed_at: string | null;
   due_date: string | null;
   category_id: number | null;
   category_name: string | null;
@@ -75,6 +79,59 @@ export interface TodoRow {
    *  `parseTags` nimmt alle drei. */
   tags?: string | string[];
   board_order?: number;
+  /** Optional, weil der localStorage-Speicher Eintraege aus der Zeit vor
+   *  dieser Spalte liefert; `fromRow` setzt dann `null`. */
+  completed_at?: string | null;
+}
+
+/**
+ * Der neue Wert von `completed_at`, wenn eine Aufgabe in `next` wechselt.
+ *
+ * - nicht erledigt -> erledigt: `now`
+ * - erledigt -> erledigt: unveraendert -- ein erneutes Setzen verschiebt den
+ *   Zeitpunkt nicht, und eine vor der Spalte erledigte Aufgabe (`null`) bekommt
+ *   keinen geratenen
+ * - alles -> nicht erledigt: `null` (wieder geoeffnet)
+ *
+ * `now` kommt vom Aufrufer (UTC-ISO wie `created_at`), damit die Regel ohne Uhr
+ * testbar bleibt. Dieselbe Regel steht als SQL in
+ * `src-tauri/src/completed_at.sql`; beide pruefen sich gegen
+ * `src-tauri/src/completed_cases.json`.
+ */
+export function nextCompletedAt(
+  before: { status: TodoStatus; completed_at: string | null },
+  next: TodoStatus,
+  now: string
+): string | null {
+  if (next !== "done") return null;
+  return before.status === "done" ? before.completed_at : now;
+}
+
+function pad2(value: number): string {
+  return String(value).padStart(2, "0");
+}
+
+/**
+ * Der lokale Kalendertag ("2026-11-30") eines `completed_at`. Lokal und nicht
+ * UTC: eine um 23:30 abgehakte Aufgabe gehoert zu diesem Tag. Dieselbe
+ * Auslegung wie `date(completed_at, 'localtime')` im MCP-Filter. `null` fuer
+ * `null` und fuer einen Wert, der sich nicht als Zeitpunkt lesen laesst.
+ */
+export function completedDayKey(completedAt: string | null): string | null {
+  if (!completedAt) return null;
+  const date = new Date(completedAt);
+  if (Number.isNaN(date.getTime())) return null;
+  return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}`;
+}
+
+/** "30.11.2026, 14:05" in lokaler Zeit; `null`, wenn kein Zeitpunkt da ist. */
+export function formatCompletedAt(completedAt: string | null): string | null {
+  if (!completedAt) return null;
+  const date = new Date(completedAt);
+  if (Number.isNaN(date.getTime())) return null;
+  return `${pad2(date.getDate())}.${pad2(date.getMonth() + 1)}.${date.getFullYear()}, ${pad2(
+    date.getHours()
+  )}:${pad2(date.getMinutes())}`;
 }
 
 export function fromRow(row: TodoRow): Todo {
@@ -88,6 +145,7 @@ export function fromRow(row: TodoRow): Todo {
     type: toTodoType(row.type),
     tags: parseTags(row.tags),
     created_at: row.created_at,
+    completed_at: row.completed_at ?? null,
     due_date: row.due_date,
     category_id: row.category_id,
     category_name: row.category_name,

@@ -18,6 +18,7 @@ function todo(title: string, due_date: string | null, done = false): Todo {
     type: "task",
     tags: [],
     created_at: "2026-11-01 08:00:00",
+    completed_at: null,
     due_date,
     category_id: null,
     category_name: null,

@@ -1,0 +1,14 @@
+[
+  { "before": "todo", "before_completed_at": null, "after": "done", "expected": "now" },
+  { "before": "in_progress", "before_completed_at": null, "after": "done", "expected": "now" },
+  { "before": "waiting", "before_completed_at": null, "after": "done", "expected": "now" },
+  { "before": "done", "before_completed_at": "2026-11-02T08:15:00.000Z", "after": "done", "expected": "unchanged" },
+  { "before": "done", "before_completed_at": null, "after": "done", "expected": "unchanged" },
+  { "before": "done", "before_completed_at": "2026-11-02T08:15:00.000Z", "after": "todo", "expected": null },
+  { "before": "done", "before_completed_at": "2026-11-02T08:15:00.000Z", "after": "in_progress", "expected": null },
+  { "before": "done", "before_completed_at": "2026-11-02T08:15:00.000Z", "after": "waiting", "expected": null },
+  { "before": "done", "before_completed_at": null, "after": "todo", "expected": null },
+  { "before": "todo", "before_completed_at": null, "after": "in_progress", "expected": null },
+  { "before": "in_progress", "before_completed_at": null, "after": "todo", "expected": null },
+  { "before": "todo", "before_completed_at": "2026-11-02T08:15:00.000Z", "after": "waiting", "expected": null }
+]

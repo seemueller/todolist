@@ -487,14 +487,24 @@ pub fn run() {
             CREATE INDEX IF NOT EXISTS idx_todo_tags_name ON todo_tags(name);",
             kind: MigrationKind::Up,
         },
+        // Wann eine Aufgabe erledigt wurde, UTC-ISO wie created_at. Altbestand
+        // bleibt NULL, auch der erledigte: der Zeitpunkt ist unbekannt, und
+        // created_at als Ersatz waere geraten. Gepflegt wird die Spalte bei
+        // jedem Statuswechsel nach `completed_at.sql` (= nextCompletedAt in
+        // src/types.ts).
+        Migration {
+            version: 17,
+            description: "add_completed_at_to_todos",
+            sql: "ALTER TABLE todos ADD COLUMN completed_at TEXT DEFAULT NULL;",
+            kind: MigrationKind::Up,
+        },
         // Eine Zeitbuchung kann einer Aufgabe gehoeren. Bewusst KEIN
         // Fremdschluessel, aus demselben Grund wie bei Migration 9: sqlx setzt
         // `foreign_keys = ON`, ein ON DELETE CASCADE risse beim endgueltigen
         // Loeschen einer Aufgabe ihre gebuchte Zeit mit, und ON DELETE SET NULL
         // vergaesse die Zuordnung still. Die Buchung ueberlebt ihre Aufgabe; die
         // Oberflaeche nennt sie dann "Geloeschte Aufgabe". Der Index traegt die
-        // Summe je Aufgabe im Detailfenster (`countTodoSlots`). Die Version 17
-        // gehoert einem parallel entwickelten Zweig.
+        // Summe je Aufgabe im Detailfenster (`countTodoSlots`).
         Migration {
             version: 18,
             description: "add_todo_id_to_time_slots",

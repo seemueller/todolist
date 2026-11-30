@@ -17,6 +17,7 @@ import {
   canonicalCategoryName,
   parseTags,
   normalizeTags,
+  nextCompletedAt,
 } from "./types";
 import { TodoStore, TodoFieldsPatch } from "./storeTypes";
 
@@ -86,12 +87,18 @@ export function loadTodos(): StoredTodoRecord[] {
 
 // Holt Eintraege aus aelteren Staenden auf den heutigen Stand: `status` kam
 // mit dem Brett dazu, `description` mit dem Detail-Fenster, `type` mit dem
-// Aufgabentyp, `tags` mit den Tags. Alles davon fehlt in Daten, die davor
-// geschrieben wurden.
+// Aufgabentyp, `tags` mit den Tags, `completed_at` mit dem Rueckblick. Alles
+// davon fehlt in Daten, die davor geschrieben wurden.
 /** Ein Eintrag so, wie ihn ein aelterer Stand geschrieben haben kann: `status`,
- *  `description`, `type` und `tags` koennen fehlen, `priority` kann noch dastehen. */
-type StoredTodo = Omit<StoredTodoRecord, "status" | "description" | "board_order" | "type" | "tags"> &
-  Partial<Pick<StoredTodoRecord, "status" | "description" | "board_order" | "type" | "tags">> & {
+ *  `description`, `type`, `tags` und `completed_at` koennen fehlen, `priority`
+ *  kann noch dastehen. */
+type StoredTodo = Omit<
+  StoredTodoRecord,
+  "status" | "description" | "board_order" | "type" | "tags" | "completed_at"
+> &
+  Partial<
+    Pick<StoredTodoRecord, "status" | "description" | "board_order" | "type" | "tags" | "completed_at">
+  > & {
     priority?: unknown;
   };
 
@@ -106,9 +113,14 @@ function migrateTodos(todos: StoredTodo[]): StoredTodoRecord[] {
     // types.ts, damit beide Speicher dieselbe Regel benutzen.
     const type = toTodoType(todo.type);
     const tags = parseTags(todo.tags);
-    if (todo.status) return { ...todo, description, board_order, type, tags, status: todo.status };
+    // Fehlt der Zeitpunkt, bleibt er unbekannt -- auch bei erledigten
+    // Eintraegen. Kein Raten mit created_at, siehe die Design-Spec.
+    const completed_at = typeof todo.completed_at === "string" ? todo.completed_at : null;
+    if (todo.status) {
+      return { ...todo, description, board_order, type, tags, completed_at, status: todo.status };
+    }
     const status: TodoStatus = todo.done ? "done" : "todo";
-    return { ...todo, description, board_order, type, tags, status, done: status === "done" };
+    return { ...todo, description, board_order, type, tags, completed_at, status, done: status === "done" };
   });
 }
 
@@ -170,6 +182,7 @@ function addTodo(
     type,
     tags: [],
     created_at: now(),
+    completed_at: null,
     due_date: dueDate,
     category_id: categoryId ?? null,
     category_name: categoryId ? findCategory(categoryId)?.name ?? null : null,
@@ -228,11 +241,22 @@ async function updateTodoFields(id: number, patch: TodoFieldsPatch): Promise<Tod
   return Promise.resolve(toTodo(next));
 }
 
+// Der eine Weg, auf dem hier ein Status geschrieben wird: `done` folgt dem
+// Status, `completed_at` der Regel aus types.ts.
+function withStatus(todo: StoredTodoRecord, status: TodoStatus): StoredTodoRecord {
+  return {
+    ...todo,
+    status,
+    done: status === "done",
+    completed_at: nextCompletedAt(todo, status, now()),
+  };
+}
+
 async function updateTodoStatus(id: number, status: TodoStatus): Promise<Todo> {
   const todos = loadTodos();
   const idx = todos.findIndex((t) => t.id === id && !isInTrash(t));
   if (idx === -1) throw new Error(`Todo ${id} not found`);
-  todos[idx] = { ...todos[idx], status, done: status === "done" };
+  todos[idx] = withStatus(todos[idx], status);
   saveTodos(todos);
   return Promise.resolve(toTodo(todos[idx]));
 }
@@ -254,7 +278,7 @@ async function updateTodoStatusAndOrder(
   const todos = loadTodos();
   const idx = todos.findIndex((t) => t.id === id && !isInTrash(t));
   if (idx === -1) throw new Error(`Todo ${id} not found`);
-  todos[idx] = { ...todos[idx], status, done: status === "done", board_order: order };
+  todos[idx] = { ...withStatus(todos[idx], status), board_order: order };
   saveTodos(todos);
   return Promise.resolve(toTodo(todos[idx]));
 }
@@ -263,8 +287,7 @@ async function toggleTodoDone(id: number, done: boolean): Promise<Todo> {
   const todos = loadTodos();
   const idx = todos.findIndex((t) => t.id === id && !isInTrash(t));
   if (idx === -1) throw new Error(`Todo ${id} not found`);
-  const status: TodoStatus = done ? "done" : "todo";
-  todos[idx] = { ...todos[idx], done, status };
+  todos[idx] = withStatus(todos[idx], done ? "done" : "todo");
   saveTodos(todos);
   return Promise.resolve(toTodo(todos[idx]));
 }

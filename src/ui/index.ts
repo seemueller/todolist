@@ -28,6 +28,7 @@ export {
   NoteIcon,
   PencilIcon,
   PlusIcon,
+  ReviewIcon,
   SlidersIcon,
   TagIcon,
   TrashIcon,

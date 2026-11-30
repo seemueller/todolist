@@ -20,13 +20,28 @@ import {
 import { invoke } from "@tauri-apps/api/core";
 import { getDb } from "./sqlClient";
 import { TodoStore, TodoFieldsPatch } from "./storeTypes";
+// Die SQL-Fassung von nextCompletedAt -- dieselbe Datei liest der MCP-Store in
+// Rust, und sein Test schickt completed_cases.json durch eine echte SQLite.
+import COMPLETED_AT_TEMPLATE from "../src-tauri/src/completed_at.sql?raw";
+
+/**
+ * Der CASE-Ausdruck fuer `completed_at = ...` in einem Status-UPDATE, mit den
+ * Platzhaltern des Plugins. Im selben UPDATE und nicht als Lesen-dann-Schreiben:
+ * das waeren zwei Plugin-Aufrufe und damit keine Einheit (siehe AGENTS.md).
+ */
+export function completedAtSql(statusParam: string, nowParam: string): string {
+  return COMPLETED_AT_TEMPLATE.replace(/\/\*[\s\S]*?\*\//g, "")
+    .trim()
+    .replace(":status", statusParam)
+    .replace(":now", nowParam);
+}
 
 // Die Tags kommen als JSON-Text einer Unterabfrage, nicht ueber einen JOIN:
 // ein JOIN auf todo_tags vervielfachte die Zeilen je Tag. json_group_array
 // liefert fuer eine Aufgabe ohne Tags "[]"; fromRow parst und sortiert.
 const TODO_COLUMNS = `
   t.id, t.title, t.description, t.done, t.status, t.type, t.created_at,
-  t.due_date, t.category_id, t.board_order,
+  t.completed_at, t.due_date, t.category_id, t.board_order,
   c.name AS category_name, c.color AS category_color,
   (SELECT json_group_array(tt.name) FROM todo_tags tt WHERE tt.todo_id = t.id) AS tags
 `;
@@ -141,10 +156,11 @@ async function updateTodoFields(id: number, patch: TodoFieldsPatch): Promise<Tod
 }
 
 function updateTodoStatus(id: number, status: TodoStatus): Promise<Todo> {
-  return updateColumn(id, "UPDATE todos SET status = $1, done = $2 WHERE id = $3", [
-    status,
-    status === "done" ? 1 : 0,
-  ]);
+  return updateColumn(
+    id,
+    `UPDATE todos SET status = $1, done = $2, completed_at = ${completedAtSql("$1", "$3")} WHERE id = $4`,
+    [status, status === "done" ? 1 : 0, new Date().toISOString()]
+  );
 }
 
 function updateTodoBoardOrder(id: number, order: number): Promise<Todo> {
@@ -161,8 +177,8 @@ function updateTodoStatusAndOrder(
 ): Promise<Todo> {
   return updateColumn(
     id,
-    "UPDATE todos SET status = $1, done = $2, board_order = $3 WHERE id = $4",
-    [status, status === "done" ? 1 : 0, order]
+    `UPDATE todos SET status = $1, done = $2, board_order = $3, completed_at = ${completedAtSql("$1", "$4")} WHERE id = $5`,
+    [status, status === "done" ? 1 : 0, order, new Date().toISOString()]
   );
 }
 

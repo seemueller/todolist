@@ -3,8 +3,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { TimeTrackingView } from "./TimeTrackingView";
 import type { Category, Todo } from "./types";
 import {
+  addDays,
   applyPaint,
   formatDayLabel,
+  formatWeekLabel,
   setBlockNote,
   setBlockTodo,
   startOfWeek,
@@ -18,6 +20,8 @@ import {
 // Speicher ist ausgetauscht.
 const store = new Map<string, DaySlot[]>();
 let settings = { targetSlotsPerDay: 32, showWeekend: false };
+// Nur der Rueckblick liest Zeitraeume; er bekommt hier eine leere Woche.
+const reviewListRange = vi.fn((_from: string, _to: string) => Promise.resolve([]));
 
 vi.mock("./timeDb", () => ({
   DEFAULT_SETTINGS: { targetSlotsPerDay: 32, showWeekend: false },
@@ -27,6 +31,7 @@ vi.mock("./timeDb", () => ({
     return Promise.resolve(settings);
   },
   listSlots: (date: string) => Promise.resolve(store.get(date) ?? []),
+  listRange: (from: string, to: string) => reviewListRange(from, to),
   saveDay: (date: string, slots: DaySlot[]) => {
     store.set(date, slots);
     return Promise.resolve(slots);
@@ -56,10 +61,11 @@ vi.mock("./timeDb", () => ({
 }));
 
 // Der Papierkorb, den die Ansicht selbst nachlaedt, um Titel geloeschter
-// Aufgaben zu kennen.
+// Aufgaben zu kennen. Der Rueckblick laedt die Aufgaben ueber db.listTodos.
 let trashed: Todo[] = [];
 vi.mock("./db", () => ({
   listDeletedTodos: () => Promise.resolve(trashed),
+  listTodos: () => Promise.resolve([]),
 }));
 
 function todo(id: number, title: string, overrides: Partial<Todo> = {}): Todo {
@@ -72,6 +78,7 @@ function todo(id: number, title: string, overrides: Partial<Todo> = {}): Todo {
     type: "task",
     tags: [],
     created_at: "2026-11-01T10:00:00.000Z",
+    completed_at: null,
     due_date: null,
     category_id: null,
     category_name: null,
@@ -369,6 +376,18 @@ describe("TimeTrackingView", () => {
     expect(target().perDay).toBe("8:00");
     expect(target().week).toBe("40:00");
     expect(screen.getByRole("button", { name: "Woche als CSV exportieren" })).toBeInTheDocument();
+  });
+
+  it("oeffnet den Rueckblick der angezeigten Woche aus der Kopfzeile", async () => {
+    renderView();
+    fireEvent.click(screen.getByRole("button", { name: "Rückblick der Woche" }));
+
+    expect(await screen.findByRole("heading", { name: "Rückblick" })).toBeInTheDocument();
+    expect(screen.getByText(`Woche ${formatWeekLabel(monday)}`)).toBeInTheDocument();
+    await waitFor(() => expect(reviewListRange).toHaveBeenCalledWith(monday, addDays(monday, 6)));
+
+    fireEvent.click(screen.getByRole("button", { name: "Schließen" }));
+    expect(screen.queryByRole("heading", { name: "Rückblick" })).not.toBeInTheDocument();
   });
 
   it("schliesst das Popup ueber den Schliessen-Knopf", async () => {

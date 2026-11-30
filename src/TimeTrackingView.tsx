@@ -55,6 +55,7 @@ import { DEFAULT_SETTINGS, type TimeSettings } from "./timeDb";
 import { buildCsv, csvFileName } from "./timeCsv";
 import { readableInk } from "./contrast";
 import { TimeStatsModal } from "./TimeStatsModal";
+import { ReviewModal } from "./ReviewModal";
 import {
   CategoryBadge,
   ChartIcon,
@@ -66,6 +67,7 @@ import {
   Modal,
   MinusIcon,
   PlusIcon,
+  ReviewIcon,
   SlidersIcon,
   TagIcon,
   TrashIcon,
@@ -104,6 +106,7 @@ export function TimeTrackingView({ categories, todos, onManageCategories }: Time
   const [brushId, setBrushId] = useState<number | null>(null);
   const [showSettings, setShowSettings] = useState(false);
   const [showStats, setShowStats] = useState(false);
+  const [showReview, setShowReview] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [noteDraft, setNoteDraft] = useState<{
     date: string;
@@ -439,6 +442,9 @@ export function TimeTrackingView({ categories, todos, onManageCategories }: Time
         >
           <ChartIcon />
         </IconButton>
+        <IconButton variant="icon" onClick={() => setShowReview(true)} aria-label="Rückblick der Woche">
+          <ReviewIcon />
+        </IconButton>
         <IconButton
           variant="icon"
           onClick={() => setShowSettings(true)}
@@ -758,6 +764,14 @@ export function TimeTrackingView({ categories, todos, onManageCategories }: Time
           categories={categories}
           monday={monday}
           onClose={() => setShowStats(false)}
+        />
+      )}
+
+      {showReview && (
+        <ReviewModal
+          categories={categories}
+          monday={monday}
+          onClose={() => setShowReview(false)}
         />
       )}
 

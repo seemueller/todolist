@@ -49,7 +49,7 @@ export interface TodoFieldsPatch {
  * active.
  */
 export interface TodoStore {
-  /** Alle Todos, neueste zuerst (nach created_at, bei Gleichstand nach id); optional auf eine Kategorie gefiltert. */
+  /** Alle Todos, neueste zuerst (nach created_at, bei Gleichstand nach id); optional auf eine Kategorie gefiltert. Der Rueckblick filtert hieraus die erledigten -- dafuer gibt es bewusst keine eigene Abfrage. */
   listTodos(categoryId?: number | null): Promise<Todo[]>;
   /**
    * Legt ein neues Todo im Status "todo" an; category_name/category_color
@@ -75,13 +75,21 @@ export interface TodoStore {
    * Datenbank oder nichts davon.
    *
    * Ein leerer Patch schreibt nicht und gibt die Aufgabe unveraendert zurueck.
+   * Der Patch kennt keinen Status, `completed_at` bleibt also immer stehen.
    * Wird `categoryId` gesetzt, werden category_name/category_color neu
    * denormalisiert. Lehnt mit `Todo <id> not found` ab, wenn `id` kein
    * bestehendes Todo referenziert — als Promise-Rejection, nie als synchroner
    * throw.
    */
   updateTodoFields(id: number, patch: TodoFieldsPatch): Promise<Todo>;
-  /** Haelt `done` konsistent zu `status` ("done" <=> done === true); lehnt mit `Todo <id> not found` ab, wenn `id` kein bestehendes Todo referenziert — als Promise-Rejection, nie als synchroner throw. */
+  /**
+   * Haelt `done` konsistent zu `status` ("done" <=> done === true) und pflegt
+   * `completed_at` nach `nextCompletedAt` aus types.ts: Wechsel nach "done"
+   * setzt den Zeitpunkt (UTC-ISO wie `created_at`), "done" -> "done" laesst ihn
+   * unveraendert, jeder andere Status leert ihn -- im selben Schreibvorgang wie
+   * den Status. Lehnt mit `Todo <id> not found` ab, wenn `id` kein bestehendes
+   * Todo referenziert — als Promise-Rejection, nie als synchroner throw.
+   */
   updateTodoStatus(id: number, status: TodoStatus): Promise<Todo>;
   /**
    * Setzt nur den Platz der Karte in ihrer Brett-Spalte. Kleiner Wert heisst
@@ -95,12 +103,12 @@ export interface TodoStore {
    * andere Spalte des Bretts ist. Kein Wrapper um `updateTodoStatus`: zwei
    * getrennte Schreibvorgaenge liessen die Karte sichtbar an der falschen
    * Stelle aufblitzen, und ein Fehler dazwischen liesse sie halb verschoben
-   * zurueck. Haelt `done` konsistent zu `status` ("done" <=> done === true);
-   * lehnt mit `Todo <id> not found` ab, wenn `id` kein bestehendes Todo
+   * zurueck. Haelt `done` konsistent zu `status` ("done" <=> done === true)
+   * und pflegt `completed_at` wie `updateTodoStatus`; lehnt mit `Todo <id> not found` ab, wenn `id` kein bestehendes Todo
    * referenziert — als Promise-Rejection, nie als synchroner throw.
    */
   updateTodoStatusAndOrder(id: number, status: TodoStatus, order: number): Promise<Todo>;
-  /** Haelt `status` konsistent zu `done`; lehnt mit `Todo <id> not found` ab, wenn `id` kein bestehendes Todo referenziert — als Promise-Rejection, nie als synchroner throw. */
+  /** Haelt `status` konsistent zu `done` ("todo" beim Wiederoeffnen) und pflegt `completed_at` wie `updateTodoStatus`; lehnt mit `Todo <id> not found` ab, wenn `id` kein bestehendes Todo referenziert — als Promise-Rejection, nie als synchroner throw. */
   toggleTodoDone(id: number, done: boolean): Promise<Todo>;
   /** Legt die Aufgabe in den Papierkorb (setzt `deleted_at`); eine unbekannte oder bereits abgelegte Id bleibt folgenlos. Endgueltig entfernt erst `purgeTodo`. */
   deleteTodo(id: number): Promise<number>;

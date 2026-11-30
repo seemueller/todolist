@@ -84,4 +84,11 @@ describe("sql migrations", () => {
     expect(source).not.toMatch(/todo_id INTEGER DEFAULT NULL REFERENCES/);
     expect(migrationVersions()).toContain(18);
   });
+
+  it("gives todos a nullable completed_at column without backfill", () => {
+    expect(source).toContain("add_completed_at_to_todos");
+    expect(source).toContain("ALTER TABLE todos ADD COLUMN completed_at TEXT DEFAULT NULL;");
+    // Altbestand bleibt NULL -- kein UPDATE, das den Zeitpunkt aus created_at raet.
+    expect(source).not.toMatch(/UPDATE todos SET completed_at/);
+  });
 });

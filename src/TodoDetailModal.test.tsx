@@ -24,6 +24,7 @@ function makeTodo(overrides: Partial<Todo> = {}): Todo {
     type: "task",
     tags: [],
     created_at: "2026-09-13T10:00:00.000Z",
+    completed_at: null,
     due_date: null,
     category_id: null,
     category_name: null,
@@ -86,6 +87,20 @@ describe("TodoDetailModal — Fenstergroesse", () => {
   it("schreibt beim blossen Oeffnen nichts in die Vorlieben", () => {
     renderModal();
     expect(localStorage.getItem(TODO_MODAL_SIZE_KEY)).toBeNull();
+  });
+});
+
+describe("TodoDetailModal — Erledigt am", () => {
+  it("zeigt den Zeitpunkt, wenn die Aufgabe einen hat", () => {
+    // Aus lokalen Bestandteilen, damit der Test in jeder Zeitzone gilt.
+    const completedAt = new Date(2026, 10, 30, 14, 5).toISOString();
+    renderModal({ status: "done", done: true, completed_at: completedAt });
+    expect(screen.getByText("Erledigt am 30.11.2026, 14:05")).toBeInTheDocument();
+  });
+
+  it("zeigt nichts ohne Zeitpunkt -- offen oder vor dem Update erledigt", () => {
+    renderModal({ status: "done", done: true, completed_at: null });
+    expect(screen.queryByText(/Erledigt am/)).not.toBeInTheDocument();
   });
 });
 

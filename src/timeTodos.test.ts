@@ -12,6 +12,7 @@ function todo(id: number, title: string, overrides: Partial<Todo> = {}): Todo {
     type: "task",
     tags: [],
     created_at: "2026-11-01T10:00:00.000Z",
+    completed_at: null,
     due_date: null,
     category_id: null,
     category_name: null,
