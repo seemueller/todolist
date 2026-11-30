@@ -45,7 +45,7 @@ import {
 import { isTauri } from "./sqlClient";
 import type { TodoFieldsPatch } from "./storeTypes";
 import { matchesTagFilter, type TagFilter } from "./tagFilter";
-import { CATEGORY_COLORS, Category, TODO_TYPE_LABELS, computeBoardOrder, needsRebalance, normalizeTags, rebalanceBoardOrders, sortBoardTodos, sortCategories, sortTodos, type TimeKind, Todo, TodoStatus, type TodoType } from "./types";
+import { CATEGORY_COLORS, Category, TODO_TYPE_LABELS, computeBoardOrder, matchesSearch, needsRebalance, normalizeTags, rebalanceBoardOrders, sortBoardTodos, sortCategories, sortTodos, type TimeKind, Todo, TodoStatus, type TodoType } from "./types";
 import { APP_VERSION, CHANGELOG } from "./version";
 import { readableInk } from "./contrast";
 import { CustomTitleBar } from "./CustomTitleBar";
@@ -554,9 +554,10 @@ function App({ migrationError = null }: AppProps) {
         (t) =>
           (boardCategories.size === 0 || boardCategories.has(t.category_id)) &&
           (boardType === "all" || t.type === boardType) &&
-          (activeTagFilter === null || matchesTagFilter(t.tags, activeTagFilter))
+          (activeTagFilter === null || matchesTagFilter(t.tags, activeTagFilter)) &&
+          matchesSearch(t, searchQuery)
       ),
-    [todos, boardCategories, boardType, activeTagFilter]
+    [todos, boardCategories, boardType, activeTagFilter, searchQuery]
   );
 
   const kanbanLanes: { status: TodoStatus; label: string; icon: ReactNode; color: string }[] = [
@@ -856,10 +857,7 @@ function App({ migrationError = null }: AppProps) {
     if (statusFilter === "done" && !todo.done) return false;
     if (categoryFilter !== null && todo.category_id !== categoryFilter) return false;
     if (activeTagFilter && !matchesTagFilter(todo.tags, activeTagFilter)) return false;
-    if (searchQuery) {
-      const query = searchQuery.toLowerCase();
-      if (!todo.title.toLowerCase().includes(query)) return false;
-    }
+    if (!matchesSearch(todo, searchQuery)) return false;
     return true;
   });
 
@@ -872,6 +870,19 @@ function App({ migrationError = null }: AppProps) {
   // Beide Ansichten teilen sich diese eine Fehlermeldung -- die Liste zeigt
   // sie an ihrer angestammten Stelle, das Brett hat sonst keine.
   const errorBanner = error && <p className="error">Fehler: {error}</p>;
+
+  // Ein Suchfeld fuer Liste und Brett, mit geteiltem Suchtext wie beim
+  // Tag-Filter. Es steht nie in beiden Ansichten zugleich im DOM.
+  const searchInput = (
+    <input
+      type="text"
+      className="search-input"
+      placeholder="Suche in Titel, Beschreibung, Tags …"
+      aria-label="Suche"
+      value={searchQuery}
+      onChange={(e) => setSearchQuery(e.currentTarget.value)}
+    />
+  );
 
   return (
     <div className="app-shell">
@@ -971,13 +982,7 @@ function App({ migrationError = null }: AppProps) {
             <TypeFilterBar value={typeFilter} onValueChange={changeTypeFilter} />
           </div>
           <div className="filter-row">
-            <input
-              type="text"
-              className="search-input"
-              placeholder="Suche..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.currentTarget.value)}
-            />
+            {searchInput}
             <CategorySelect
               className={categoryFilter != null ? "filter-select is-active" : "filter-select"}
               categories={categories}
@@ -1197,6 +1202,7 @@ function App({ migrationError = null }: AppProps) {
               CategoryBadge auch -- hier als Rahmen, damit der aktive Chip
               weiterhin die Tintenflaeche tragen kann. */}
           <div className="board-filter-bar">
+          {searchInput}
           <TypeFilterBar value={boardType} onValueChange={setBoardType} />
           <TagFilterSelect
             filters={tagFilters}

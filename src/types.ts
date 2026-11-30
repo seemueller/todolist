@@ -385,3 +385,23 @@ export function sortBoardTodos(todos: Todo[]): Todo[] {
     return b.created_at.localeCompare(a.created_at);
   });
 }
+
+/**
+ * Die Suche von Liste und Brett: trifft, wenn jedes durch Leerraum getrennte
+ * Wort der Anfrage in Titel, Beschreibung oder einem Tag vorkommt --
+ * Teilstring, ohne Ruecksicht auf Gross- und Kleinschreibung. Die Woerter
+ * duerfen in verschiedenen Feldern stehen ("login bug" findet Titel "Login
+ * hakt" mit Tag `bug`). Eine leere Anfrage trifft alles.
+ *
+ * Kein eigenes `#tag`: dafuer gibt es den Tag-Filter. Begruendung in
+ * docs/superpowers/specs/2026-11-30-suche-tastenkuerzel-design.md.
+ */
+export function matchesSearch(
+  todo: Pick<Todo, "title" | "description" | "tags">,
+  query: string
+): boolean {
+  const words = query.toLocaleLowerCase().split(/\s+/).filter(Boolean);
+  if (words.length === 0) return true;
+  const haystack = [todo.title, todo.description, ...todo.tags].map((s) => s.toLocaleLowerCase());
+  return words.every((word) => haystack.some((field) => field.includes(word)));
+}
