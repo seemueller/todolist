@@ -1208,6 +1208,49 @@ input[type='date'].date-empty::-webkit-datetime-edit {
   color: var(--ink);
 }
 
+/* Uebersicht der Tastenkuerzel */
+.shortcut-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+  color: var(--ink);
+}
+
+.shortcut-table td {
+  padding: 8px 0;
+  border-bottom: 1px solid var(--ink-line);
+  vertical-align: middle;
+}
+
+.shortcut-table tr:last-child td {
+  border-bottom: none;
+}
+
+.shortcut-keys {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 1%;
+  padding-right: 24px;
+  white-space: nowrap;
+}
+
+.shortcut-keys kbd {
+  padding: 2px 7px;
+  border: var(--border-thin);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  box-shadow: var(--shadow-sm);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.shortcut-or {
+  color: var(--ink-soft);
+  font-size: 12px;
+}
+
 .update-modal-body p.update-status-error {
   color: var(--accent-ink);
   word-break: break-word;
@@ -1920,6 +1963,12 @@ input[type='date'].date-empty::-webkit-datetime-edit {
   align-items: center;
   gap: 8px 16px;
   flex-wrap: wrap;
+}
+
+/* Im Brett teilt sich das Suchfeld die Zeile mit den Chips; es waechst
+   nicht ueber die ganze Breite wie in der Liste. */
+.board-filter-bar .search-input {
+  flex: 0 1 260px;
 }
 
 /* Chipleiste ueber dem Brett, im Muster der .filter-row der Liste. */

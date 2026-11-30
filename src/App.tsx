@@ -11,6 +11,7 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 import {
@@ -45,7 +46,7 @@ import {
 import { isTauri } from "./sqlClient";
 import type { TodoFieldsPatch } from "./storeTypes";
 import { matchesTagFilter, type TagFilter } from "./tagFilter";
-import { CATEGORY_COLORS, Category, TODO_TYPE_LABELS, computeBoardOrder, needsRebalance, normalizeTags, rebalanceBoardOrders, sortBoardTodos, sortCategories, sortTodos, type TimeKind, Todo, TodoStatus, type TodoType } from "./types";
+import { CATEGORY_COLORS, Category, TODO_TYPE_LABELS, computeBoardOrder, matchesSearch, needsRebalance, normalizeTags, rebalanceBoardOrders, sortBoardTodos, sortCategories, sortTodos, type TimeKind, Todo, TodoStatus, type TodoType } from "./types";
 import { APP_VERSION, CHANGELOG } from "./version";
 import { readableInk } from "./contrast";
 import { CustomTitleBar } from "./CustomTitleBar";
@@ -54,6 +55,7 @@ import { TimeTrackingView } from "./TimeTrackingView";
 import { TagFilterEditor } from "./TagFilterEditor";
 import { TodoDetailModal } from "./TodoDetailModal";
 import { TrashModal } from "./TrashModal";
+import { SHORTCUTS, VIEW_SHORTCUT_KEYS, useShortcuts } from "./useShortcuts";
 
 /** Die drei Ansichten der App. */
 type ViewMode = "list" | "kanban" | "time";
@@ -381,19 +383,48 @@ function App({ migrationError = null }: AppProps) {
   // Der Interceptor selbst wird in main.tsx installiert, noch vor dem ersten
   // Render -- sonst fehlten im Panel genau die Meldungen des Starts.
 
-  useEffect(() => {
-    if (!import.meta.env.DEV) return;
-    // Der globale Typ, nicht Reacts synthetischer: das Ereignis kommt hier
-    // direkt vom document, nicht aus einem JSX-Handler.
-    function handleKey(e: globalThis.KeyboardEvent) {
-      if (e.ctrlKey && e.shiftKey && e.key === "L") {
-        e.preventDefault();
-        setShowDebug((d) => !d);
+  // Tastenkuerzel (src/useShortcuts.ts). Das Zielfeld fuer N und / existiert
+  // in der Zeit-Ansicht nicht: dann erst zur Liste wechseln und nach dem
+  // Render fokussieren -- darum der ausstehende Fokus in einer Ref, die der
+  // Effekt nach dem Ansichtswechsel abholt.
+  const addInputRef = useRef<HTMLInputElement>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const requestFocus = useRef<{ current: HTMLInputElement | null } | null>(null);
+  const [showShortcuts, setShowShortcuts] = useState(false);
+  const closeShortcuts = useCallback(() => setShowShortcuts(false), []);
+
+  const focusField = useCallback(
+    (ref: { current: HTMLInputElement | null }) => {
+      if (ref.current) {
+        ref.current.focus();
+        ref.current.select();
+        return;
       }
-    }
-    document.addEventListener("keydown", handleKey);
-    return () => document.removeEventListener("keydown", handleKey);
-  }, []);
+      // Nur in der Zeit-Ansicht fehlt das Feld: erst nach dem Render der
+      // Liste existiert es; die Ref haelt fest, welches gemeint war.
+      requestFocus.current = ref;
+      setViewMode("list");
+    },
+    []
+  );
+  useEffect(() => {
+    const ref = requestFocus.current;
+    if (!ref?.current) return;
+    requestFocus.current = null;
+    ref.current.focus();
+  }, [viewMode]);
+
+  useShortcuts(
+    {
+      onNew: () => focusField(addInputRef),
+      onSearch: () => focusField(searchInputRef),
+      onView: setViewMode,
+      onHelp: () => setShowShortcuts(true),
+      // Das Debug-Panel gibt es nur im Entwicklungsmodus.
+      onDebug: import.meta.env.DEV ? () => setShowDebug((d) => !d) : undefined,
+    },
+    [addInputRef, searchInputRef]
+  );
 
   const closeChangelog = useCallback(() => setShowChangelog(false), []);
   const closeMcp = useCallback(() => setShowMcp(false), []);
@@ -554,9 +585,10 @@ function App({ migrationError = null }: AppProps) {
         (t) =>
           (boardCategories.size === 0 || boardCategories.has(t.category_id)) &&
           (boardType === "all" || t.type === boardType) &&
-          (activeTagFilter === null || matchesTagFilter(t.tags, activeTagFilter))
+          (activeTagFilter === null || matchesTagFilter(t.tags, activeTagFilter)) &&
+          matchesSearch(t, searchQuery)
       ),
-    [todos, boardCategories, boardType, activeTagFilter]
+    [todos, boardCategories, boardType, activeTagFilter, searchQuery]
   );
 
   const kanbanLanes: { status: TodoStatus; label: string; icon: ReactNode; color: string }[] = [
@@ -856,10 +888,7 @@ function App({ migrationError = null }: AppProps) {
     if (statusFilter === "done" && !todo.done) return false;
     if (categoryFilter !== null && todo.category_id !== categoryFilter) return false;
     if (activeTagFilter && !matchesTagFilter(todo.tags, activeTagFilter)) return false;
-    if (searchQuery) {
-      const query = searchQuery.toLowerCase();
-      if (!todo.title.toLowerCase().includes(query)) return false;
-    }
+    if (!matchesSearch(todo, searchQuery)) return false;
     return true;
   });
 
@@ -872,6 +901,20 @@ function App({ migrationError = null }: AppProps) {
   // Beide Ansichten teilen sich diese eine Fehlermeldung -- die Liste zeigt
   // sie an ihrer angestammten Stelle, das Brett hat sonst keine.
   const errorBanner = error && <p className="error">Fehler: {error}</p>;
+
+  // Ein Suchfeld fuer Liste und Brett, mit geteiltem Suchtext wie beim
+  // Tag-Filter. Es steht nie in beiden Ansichten zugleich im DOM.
+  const searchInput = (
+    <input
+      ref={searchInputRef}
+      type="text"
+      className="search-input"
+      placeholder="Suche in Titel, Beschreibung, Tags …"
+      aria-label="Suche"
+      value={searchQuery}
+      onChange={(e) => setSearchQuery(e.currentTarget.value)}
+    />
+  );
 
   return (
     <div className="app-shell">
@@ -889,7 +932,7 @@ function App({ migrationError = null }: AppProps) {
                 active={viewMode === mode}
                 onClick={() => setViewMode(mode)}
                 aria-label={`Zur Ansicht ${label} wechseln`}
-                title={label}
+                title={`${label} (${VIEW_SHORTCUT_KEYS[mode]})`}
               >
                 <Icon />
                 {label}
@@ -901,6 +944,7 @@ function App({ migrationError = null }: AppProps) {
         {viewMode !== "time" && (
         <form className="add-form" onSubmit={handleAdd}>
           <input
+            ref={addInputRef}
             type="text"
             placeholder="Was steht an?"
             value={newTitle}
@@ -971,13 +1015,7 @@ function App({ migrationError = null }: AppProps) {
             <TypeFilterBar value={typeFilter} onValueChange={changeTypeFilter} />
           </div>
           <div className="filter-row">
-            <input
-              type="text"
-              className="search-input"
-              placeholder="Suche..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.currentTarget.value)}
-            />
+            {searchInput}
             <CategorySelect
               className={categoryFilter != null ? "filter-select is-active" : "filter-select"}
               categories={categories}
@@ -1197,6 +1235,7 @@ function App({ migrationError = null }: AppProps) {
               CategoryBadge auch -- hier als Rahmen, damit der aktive Chip
               weiterhin die Tintenflaeche tragen kann. */}
           <div className="board-filter-bar">
+          {searchInput}
           <TypeFilterBar value={boardType} onValueChange={setBoardType} />
           <TagFilterSelect
             filters={tagFilters}
@@ -1399,6 +1438,14 @@ function App({ migrationError = null }: AppProps) {
           <button
             type="button"
             className="changelog-btn"
+            onClick={() => setShowShortcuts(true)}
+            title="Tastenkürzel (?)"
+          >
+            Tastenkürzel
+          </button>
+          <button
+            type="button"
+            className="changelog-btn"
             onClick={() => setShowChangelog(true)}
           >
             Changelog
@@ -1425,6 +1472,29 @@ function App({ migrationError = null }: AppProps) {
       {showMcp && (
         <Modal variant="category" title="MCP-Server" onClose={closeMcp} closeLabel="Schließen">
           <McpSettings />
+        </Modal>
+      )}
+
+      {/* Uebersicht der Tastenkuerzel, gespeist aus SHORTCUTS */}
+      {showShortcuts && (
+        <Modal variant="changelog" title="Tastenkürzel" onClose={closeShortcuts} closeLabel="Schließen">
+          <table className="shortcut-table">
+            <tbody>
+              {SHORTCUTS.map(({ keys, label }) => (
+                <tr key={label}>
+                  <td className="shortcut-keys">
+                    {keys.map((k, i) => (
+                      <Fragment key={k}>
+                        {i > 0 && <span className="shortcut-or">oder</span>}
+                        <kbd>{k}</kbd>
+                      </Fragment>
+                    ))}
+                  </td>
+                  <td>{label}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         </Modal>
       )}
 

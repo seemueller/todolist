@@ -33,6 +33,12 @@ npm run test:e2e
 Die E2E-Tests selektieren über CSS-Klassen und `aria-label`. Wer eine Klasse oder
 Beschriftung umbenennt, zieht den Test mit.
 
+**Tastenkürzel** stehen an einer Stelle: `src/useShortcuts.ts`. `SHORTCUTS`
+speist die Übersicht (`?`), `resolveShortcut` entscheidet, und beide müssen
+zusammen geändert werden. Die Kürzel schweigen bei offenem Modal — erkannt am
+`.modal-overlay` im DOM. Wer ein Overlay ohne den Baustein `Modal` baut, muss
+diese Klasse setzen, sonst schalten `1`/`2`/`3` dahinter die Ansicht um.
+
 ## Commands
 
 | Command | Description |
@@ -48,7 +54,7 @@ Beschriftung umbenennt, zieht den Test mit.
 
 ## Test Files
 
-- `src/types.test.ts` — unit tests for type utilities (`fromRow`, `compareCategoryNames`) und `normalizeTag` gegen `src-tauri/src/tag_cases.json`
+- `src/types.test.ts` — unit tests for type utilities (`fromRow`, `compareCategoryNames`, `matchesSearch`) und `normalizeTag` gegen `src-tauri/src/tag_cases.json`
 - `src/timeSlots.test.ts` — unit tests for the time-tracking domain logic
 - `src/timeCsv.test.ts` — unit tests for the CSV export
 - `src/contrast.test.ts` — readable text colour on a category colour; guards the hex values against the tokens in `App.css`
@@ -73,6 +79,7 @@ Beschriftung umbenennt, zieht den Test mit.
 - `src/migrations.test.ts` — guards the migration list in `src-tauri/src/lib.rs`
 - `src/migrateLocalStorage.test.ts` — the one-shot localStorage → SQLite migration
 - `src/listPrefs.test.ts` — the list view's preferences in `localStorage`
+- `src/useShortcuts.test.tsx` — Tastenkürzel: `resolveShortcut` (welche Taste wann) und der Hook gegen `document`
 - `e2e/todolist.spec.ts` — Playwright end-to-end tests against the dev server
 - `e2e/timetracking.spec.ts` — Playwright end-to-end tests for the time tracking view
 

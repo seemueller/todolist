@@ -385,3 +385,25 @@ export function sortBoardTodos(todos: Todo[]): Todo[] {
     return b.created_at.localeCompare(a.created_at);
   });
 }
+
+/**
+ * Die Suche von Liste und Brett: trifft, wenn die Anfrage als Ganzes in Titel,
+ * Beschreibung oder einem Tag vorkommt -- Teilstring, ohne Ruecksicht auf
+ * Gross- und Kleinschreibung, Leerraum an den Raendern zaehlt nicht. Eine
+ * leere Anfrage trifft alles.
+ *
+ * Bewusst keine Zerlegung in Woerter: "Task A" traefe sonst jede Aufgabe mit
+ * "Task" im Titel, weil das einzelne "a" ueberall steckt. Kein eigenes `#tag`:
+ * dafuer gibt es den Tag-Filter. Begruendung in
+ * docs/superpowers/specs/2026-11-30-suche-tastenkuerzel-design.md.
+ */
+export function matchesSearch(
+  todo: Pick<Todo, "title" | "description" | "tags">,
+  query: string
+): boolean {
+  const needle = query.trim().toLocaleLowerCase();
+  if (needle === "") return true;
+  return [todo.title, todo.description, ...todo.tags].some((field) =>
+    field.toLocaleLowerCase().includes(needle)
+  );
+}

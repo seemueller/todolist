@@ -20,6 +20,7 @@ import {
   normalizeTag,
   normalizeTags,
   parseTags,
+  matchesSearch,
 } from "./types";
 import { readFileSync } from "node:fs";
 // Aliased wie in migrations.test.ts: jsdom ersetzt das globale URL.
@@ -529,5 +530,49 @@ describe("fromRow tags", () => {
       tags: '["frontend"]',
     });
     expect(todo.tags).toEqual(["frontend"]);
+  });
+});
+
+describe("matchesSearch", () => {
+  const todo = {
+    title: "Login hakt",
+    description: "Nach dem **Update** kommt ein Fehler.",
+    tags: ["bug", "frontend"],
+  };
+
+  it("trifft bei leerer oder nur aus Leerraum bestehender Anfrage alles", () => {
+    expect(matchesSearch(todo, "")).toBe(true);
+    expect(matchesSearch(todo, "   ")).toBe(true);
+  });
+
+  it("sucht im Titel ohne Ruecksicht auf Gross- und Kleinschreibung", () => {
+    expect(matchesSearch(todo, "LOGIN")).toBe(true);
+    expect(matchesSearch(todo, "hak")).toBe(true);
+  });
+
+  it("sucht in der Beschreibung", () => {
+    expect(matchesSearch(todo, "update")).toBe(true);
+    expect(matchesSearch(todo, "fehler")).toBe(true);
+  });
+
+  it("sucht in den Tags, auch als Teilstring", () => {
+    expect(matchesSearch(todo, "Bug")).toBe(true);
+    expect(matchesSearch(todo, "front")).toBe(true);
+  });
+
+  it("sucht die Anfrage als Ganzes, nicht Wort fuer Wort", () => {
+    expect(matchesSearch(todo, "  login hakt ")).toBe(true);
+    // "a" steckt in "hakt" -- trotzdem kein Treffer, weil "login a" nirgends steht.
+    expect(matchesSearch(todo, "login a")).toBe(false);
+    expect(matchesSearch(todo, "login bug")).toBe(false);
+  });
+
+  it("trifft nicht, wenn das Wort nirgends steht", () => {
+    expect(matchesSearch(todo, "backend")).toBe(false);
+    expect(matchesSearch({ title: "x", description: "", tags: [] }, "y")).toBe(false);
+  });
+
+  it("faltet Umlaute wie die Anzeige", () => {
+    expect(matchesSearch({ title: "Ärzte anrufen", description: "", tags: [] }, "ärzte")).toBe(true);
   });
 });
