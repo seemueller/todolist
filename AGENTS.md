@@ -51,6 +51,7 @@ Beschriftung umbenennt, zieht den Test mit.
 - `src/types.test.ts` — unit tests for type utilities (`fromRow`, `compareCategoryNames`) und `normalizeTag` gegen `src-tauri/src/tag_cases.json`
 - `src/timeSlots.test.ts` — unit tests for the time-tracking domain logic
 - `src/timeCsv.test.ts` — unit tests for the CSV export
+- `src/timeTodos.test.ts` — welche Aufgaben ein Zeitblock anbietet und wie eine gebuchte (auch gelöschte) Aufgabe heißt
 - `src/contrast.test.ts` — readable text colour on a category colour; guards the hex values against the tokens in `App.css`
 - `src/TimeTrackingView.test.tsx` — time-tracking view (`timeDb` is mocked)
 - `src/TimeStatsModal.test.tsx` — the time-tracking breakdown per category (`timeDb` is mocked)
@@ -77,8 +78,9 @@ Beschriftung umbenennt, zieht den Test mit.
 - `e2e/timetracking.spec.ts` — Playwright end-to-end tests for the time tracking view
 
 Die Rust-Seite hat eigene Tests in `src-tauri/src/lib.rs` (`cd src-tauri && cargo test`).
-Sie decken `replace_time_day_tx` und `set_todo_tags_tx` ab, jeweils inklusive des
-Falls, dass ein Fehler mitten im Schreibvorgang den Stand unverändert lässt.
+Sie decken `replace_time_day_tx` (samt `todo_id` je Slot) und `set_todo_tags_tx`
+ab, jeweils inklusive des Falls, dass ein Fehler mitten im Schreibvorgang den
+Stand unverändert lässt.
 `src-tauri/src/tags.rs` prüft die Tag-Regel gegen dieselbe Tabelle wie
 `types.test.ts`.
 
@@ -133,6 +135,15 @@ Vier Fallen, in die dieses Projekt schon getreten ist:
   `buildCsv`/`blockRow` (`src/timeCsv.ts`) Pflichtparameter und kein
   Vorgabewert: eine still auf „intern" gesetzte Spalte fällt in keinem Test auf.
 
+**Zeitbuchung und Aufgabe:** `time_slots.todo_id` (Migration 18) ordnet eine
+Viertelstunde optional einer Aufgabe zu — **ohne Fremdschlüssel**, aus demselben
+Grund wie bei der Kategorie (Migration 9): eine Buchung überlebt ihre Aufgabe,
+auch das endgültige Löschen. `DaySlot.todo_id` ist im Typ Pflicht
+(`number | null`), damit kein Aufrufer sie still vergisst. Ein Block ist ein
+Lauf gleicher Kategorie **und** gleicher Aufgabe; gemalte Slots erben die
+Aufgabe ihres Nachbarn wie die Notiz (`applyPaint` in `timeSlots.ts`). Die
+Anzeige gebuchter Aufgaben (Papierkorb, gelöscht) regelt `src/timeTodos.ts`.
+
 **Tags** liegen in `todo_tags(todo_id, name)`, ohne eigene Tabelle `tags`. Was
 ein Tag ist, entscheidet `normalizeTag` in `types.ts` — und zum zweiten Mal
 `tags::normalize_tag` in Rust für MCP und den Command `set_todo_tags`. Beide
@@ -174,6 +185,13 @@ Eine Aufgabe trägt außerdem einen **Typ**: `bug`, `task` oder `story`, Vorgabe
 angegeben ist — ein `clear_type` gibt es nicht, weil es keine Aufgabe ohne Typ
 gibt. Ein anderer Wert ist ein Tool-Fehler und die Meldung nennt die drei
 erlaubten.
+
+`book_time` nimmt optional eine **`todo_id`**: die Zeit wird dann dieser
+Aufgabe zugeordnet, an jedem Slot des Laufs. Eine unbekannte Id und eine Aufgabe
+im Papierkorb sind Tool-Fehler, die den Ausweg nennen (`list_todos`, ohne
+`todo_id` buchen); eine erledigte Aufgabe ist erlaubt. `get_week_time` liefert
+je Viertelstunde `todo_id` und `todo_title` — der Titel auch für eine Aufgabe im
+Papierkorb, `null` für eine endgültig gelöschte. Kein neues Tool.
 
 Eine Aufgabe trägt außerdem **Tags**. `list_todos` liefert sie, `add_todo`
 nimmt sie optional, `update_todo` ersetzt sie mit `tags` vollständig.

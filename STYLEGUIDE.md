@@ -456,6 +456,12 @@ Viertelstunden). Ihre Regeln:
   auf die Grundfläche.
 - Die Kategoriefarbe kommt als Inline-Style aus den Daten, wie `category_color`
   sonst auch.
+- Jede Zeile der Blockliste trägt ein Auswahlfeld „Aufgabe für …"
+  (`.category-select.time-todo-select`): die Pille der übrigen Auswahlfelder,
+  aber in normaler Schreibung und auf 220 px begrenzt, weil Aufgabentitel lang
+  sind. Es ist bewusst kein Baustein — es hat genau einen Aufrufort. Ohne Notiz
+  steht der Aufgabentitel als Platzhalter im Notizfeld und als
+  `.time-note-label` im Raster; geschrieben wird er nicht.
 - Eine Zelle ist 30 px hoch und damit auf Klickflächengröße; ihr `aria-label` ist
   „08:15, Projekt Alpha" bzw. „08:15, frei".
 - Fachlogik gehört nach `src/timeSlots.ts` (rein, ohne React), Persistenz nach
