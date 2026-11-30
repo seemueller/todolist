@@ -639,6 +639,14 @@ function App({ migrationError = null }: AppProps) {
     // Was der Rebalance-Pfad schon weggeschrieben hat. Steht ausserhalb des
     // try, weil es auch der Fehlerzweig braucht.
     const written: Todo[] = [];
+    // Die Folgeaufgabe, falls der Zug eine wiederkehrende Aufgabe erledigt.
+    // Getrennt von `written`, damit `followUp` nicht an der Karte im State
+    // haengen bleibt -- dieselbe Trennung wie in applyStatusResult.
+    let followUp: Todo | undefined;
+    const withWritten = (prev: Todo[]): Todo[] => {
+      const next = prev.map((t) => written.find((w) => w.id === t.id) ?? t);
+      return followUp ? sortTodos([followUp, ...next]) : next;
+    };
 
     try {
       if (needsRebalance(before, after)) {
@@ -661,13 +669,19 @@ function App({ migrationError = null }: AppProps) {
         ordered.splice(fullPlace, 0, dragged);
         const positions = rebalanceBoardOrders(ordered);
         for (const { id, board_order } of positions) {
-          written.push(
-            id === todoId && dragged.status !== targetStatus
-              ? await updateTodoStatusAndOrder(id, targetStatus, board_order)
-              : await updateTodoBoardOrder(id, board_order)
-          );
+          if (id === todoId && dragged.status !== targetStatus) {
+            const { followUp: spawned, ...moved } = await updateTodoStatusAndOrder(
+              id,
+              targetStatus,
+              board_order
+            );
+            followUp = spawned;
+            written.push(moved);
+          } else {
+            written.push(await updateTodoBoardOrder(id, board_order));
+          }
         }
-        setTodos((prev) => prev.map((t) => written.find((w) => w.id === t.id) ?? t));
+        setTodos(withWritten);
       } else {
         const order = computeBoardOrder(before, after);
         if (dragged.status === targetStatus) {
@@ -693,7 +707,7 @@ function App({ migrationError = null }: AppProps) {
       // Datenbank; die muss auch auf den Schirm, sonst zeigt das Brett bis zum
       // naechsten Laden eine Reihenfolge, die es so nicht mehr gibt.
       if (written.length > 0) {
-        setTodos((prev) => prev.map((t) => written.find((w) => w.id === t.id) ?? t));
+        setTodos(withWritten);
       }
       console.error(`drag: Verschieben von Aufgabe ${todoId} fehlgeschlagen:`, String(err));
       setError(String(err));

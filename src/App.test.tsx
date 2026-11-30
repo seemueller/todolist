@@ -1006,6 +1006,53 @@ describe("App", () => {
     await waitFor(() => expect(titlesNow()).toEqual(["A", "C", "B", "H"]));
   });
 
+  it("zeigt beim Umnummerieren nach Erledigt die Folgeaufgabe und streift followUp ab", async () => {
+    // A und B stehen in "Erledigt" beide auf 0 -- ein Drop dazwischen
+    // nummeriert die Spalte neu, und dieser Zweig bekommt das StatusResult.
+    const lane = [
+      makeTodo({ id: 1, title: "Serie", due_date: "2026-11-30", recurrence: "weekly" }),
+      makeTodo({ id: 2, title: "Fertig A", status: "done", done: true, board_order: 0, due_date: "2026-01-01" }),
+      makeTodo({ id: 3, title: "Fertig B", status: "done", done: true, board_order: 0, due_date: "2026-02-01" }),
+    ];
+    const followUp = makeTodo({
+      id: 4,
+      title: "Serie naechste Woche",
+      due_date: "2026-12-07",
+      recurrence: "weekly",
+      created_at: "2026-11-30T09:00:00Z",
+    });
+    const container = await renderBoard(lane);
+    vi.mocked(db.updateTodoBoardOrder).mockImplementation((id, order) =>
+      Promise.resolve({ ...lane.find((t) => t.id === id)!, board_order: order }),
+    );
+    vi.mocked(db.updateTodoStatusAndOrder).mockImplementation((id, status, order) =>
+      Promise.resolve({
+        ...lane.find((t) => t.id === id)!,
+        status,
+        done: true,
+        board_order: order,
+        recurrence: null,
+        followUp,
+      }),
+    );
+
+    const cards = container.querySelectorAll<HTMLElement>(".kanban-card");
+    const titles = Array.from(cards).map((c) => c.querySelector(".kanban-card-title")?.textContent);
+    const serie = cards[titles.indexOf("Serie")];
+    const target = cards[titles.indexOf("Fertig B")];
+    stubRect(target);
+    const dataTransfer = makeDataTransfer();
+    fireDrag("dragstart", serie, dataTransfer);
+    fireDrag("dragover", target, dataTransfer, 10);
+    fireDrag("drop", target, dataTransfer, 10);
+
+    expect(await screen.findByText("Serie naechste Woche")).toBeInTheDocument();
+    expect(db.updateTodoStatusAndOrder).toHaveBeenCalledWith(1, "done", expect.any(Number));
+    expect(db.updateTodoBoardOrder).toHaveBeenCalled();
+    // Die erledigte Karte traegt kein Wiederholungs-Symbol mehr, nur die neue.
+    expect(screen.getAllByRole("img", { name: "Wiederholt sich wöchentlich" })).toHaveLength(1);
+  });
+
   it("keeps a half-written rebalance on screen and reports the failure", async () => {
     // Die Spalte wird Karte fuer Karte umnummeriert; bricht das in der Mitte
     // ab, steht die Haelfte schon in der Datenbank. Die Werte sind so gewaehlt,
