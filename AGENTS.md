@@ -48,12 +48,14 @@ Beschriftung umbenennt, zieht den Test mit.
 
 ## Test Files
 
-- `src/types.test.ts` — unit tests for type utilities (`fromRow`, `compareCategoryNames`) und `normalizeTag` gegen `src-tauri/src/tag_cases.json`
+- `src/types.test.ts` — unit tests for type utilities (`fromRow`, `compareCategoryNames`), `normalizeTag` gegen `src-tauri/src/tag_cases.json` und `nextCompletedAt` gegen `src-tauri/src/completed_cases.json`
 - `src/timeSlots.test.ts` — unit tests for the time-tracking domain logic
 - `src/timeCsv.test.ts` — unit tests for the CSV export
 - `src/contrast.test.ts` — readable text colour on a category colour; guards the hex values against the tokens in `App.css`
 - `src/TimeTrackingView.test.tsx` — time-tracking view (`timeDb` is mocked)
 - `src/TimeStatsModal.test.tsx` — the time-tracking breakdown per category (`timeDb` is mocked)
+- `src/review.test.ts` — der Wochen-Rückblick: erledigte Aufgaben je lokalem Tag, Arbeitszeit je Tag
+- `src/ReviewModal.test.tsx` — das Rückblick-Fenster (`timeDb` und `db` gemockt)
 - `src/App.test.tsx` — React component tests (db layer is mocked)
 - `src/TodoDetailModal.test.tsx` — the detail window, isolated from `App`
 - `src/TagInput.test.tsx` — die Tag-Eingabe des Detailfensters
@@ -80,7 +82,8 @@ Die Rust-Seite hat eigene Tests in `src-tauri/src/lib.rs` (`cd src-tauri && carg
 Sie decken `replace_time_day_tx` und `set_todo_tags_tx` ab, jeweils inklusive des
 Falls, dass ein Fehler mitten im Schreibvorgang den Stand unverändert lässt.
 `src-tauri/src/tags.rs` prüft die Tag-Regel gegen dieselbe Tabelle wie
-`types.test.ts`.
+`types.test.ts`; `src-tauri/src/mcp/store.rs` schickt `completed_cases.json`
+durch `update_todo` und damit durch den SQL-Ausdruck aus `completed_at.sql`.
 
 ## Persistenz
 
@@ -132,6 +135,16 @@ Vier Fallen, in die dieses Projekt schon getreten ist:
   der MCP-Pfad verlässt sich darauf. Aus demselben Grund sind `kindOf` in
   `buildCsv`/`blockRow` (`src/timeCsv.ts`) Pflichtparameter und kein
   Vorgabewert: eine still auf „intern" gesetzte Spalte fällt in keinem Test auf.
+
+**Erledigt-Zeitpunkt.** `todos.completed_at` (Migration 17) steht als UTC-ISO
+wie `created_at`; Altbestand bleibt `NULL`, nie aus `created_at` geraten. Die
+Regel ist `nextCompletedAt` in `types.ts` (nach "done": jetzt; "done" → "done":
+unverändert; sonst `NULL`). Der SQL-Store und der MCP-Store wenden sie als
+CASE-Ausdruck im selben UPDATE wie den Status an — beide lesen ihn aus
+**einer** Datei, `src-tauri/src/completed_at.sql` (TS per `?raw`, Rust per
+`include_str!`). Wer die Regel ändert, ändert Funktion, SQL-Datei und
+`completed_cases.json`. Der **Tag** eines Zeitpunkts ist immer der lokale
+(`completedDayKey`, in SQL `date(completed_at, 'localtime')`).
 
 **Tags** liegen in `todo_tags(todo_id, name)`, ohne eigene Tabelle `tags`. Was
 ein Tag ist, entscheidet `normalizeTag` in `types.ts` — und zum zweiten Mal
@@ -191,6 +204,13 @@ geschieht in derselben Transaktion wie der Rest von `update_todo`, die immer
 mit dem trash-geschützten UPDATE beginnt; scheitern die Tags, bleiben Titel
 und übrige Felder unverändert (`update_todo_keeps_title_and_tags_when_the_tags_fail`).
 Kein neues Tool, weiterhin sieben.
+
+`list_todos` liefert zu jeder Aufgabe `completed_at` (UTC-ISO oder `null`) und
+filtert optional über `completed_since`/`completed_until` (`YYYY-MM-DD`,
+inklusiv, lokaler Kalendertag). Ein gesetzter Filter lässt Aufgaben ohne
+Zeitpunkt weg; ein kaputtes Datum oder `since` nach `until` ist ein
+Tool-Fehler, der den Parameter nennt. `update_todo` mit `status` pflegt
+`completed_at` nach derselben Regel wie die Oberfläche.
 
 **Der Token steht in der Datenbank**, in `app_settings` unter dem Schlüssel
 `mcp_token`, und entsteht beim ersten Start (32 Zufallsbytes, base64url). Die
