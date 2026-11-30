@@ -2,6 +2,13 @@
 
 Alle bemerkenswerten Änderungen an diesem Projekt werden in dieser Datei dokumentiert.
 
+## [0.22.2] - 2026-11-30
+
+### Geändert
+- Listenzeile übersichtlicher: Viele Tags drücken den Titel nicht mehr zusammen. Die Zeile zeigt höchstens drei Tags, der Rest steht als „+N“ dahinter (Namen im Tooltip).
+- Die Kategorie-Auswahl in der Zeile trägt die Farbe der Kategorie und ersetzt das bisher doppelte Kategorie-Badge. Bearbeiten und Löschen treten zurück, bis man über die Zeile fährt.
+- Alle Auswahlfelder haben einen einheitlichen Pfeil und einen sichtbaren Tastaturfokus. Ein gesetzter Kategorie- oder Tag-Filter ist hervorgehoben.
+
 ## [0.22.1] - 2026-11-19
 
 ### Sicherheit

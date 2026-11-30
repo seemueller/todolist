@@ -1,4 +1,4 @@
-export const APP_VERSION = "0.22.1";
+export const APP_VERSION = "0.22.2";
 
 export interface ChangelogEntry {
   version: string;
@@ -7,6 +7,15 @@ export interface ChangelogEntry {
 }
 
 export const CHANGELOG: ChangelogEntry[] = [
+  {
+    version: "0.22.2",
+    date: "2026-11-30",
+    changes: [
+      "Listenzeile übersichtlicher: Titel bleibt lesbar, höchstens drei Tags plus „+N“",
+      "Kategorie-Auswahl in der Zeile trägt die Kategoriefarbe und ersetzt das doppelte Badge",
+      "Auswahlfelder einheitlich, mit sichtbarem Tastaturfokus; gesetzte Filter sind hervorgehoben",
+    ],
+  },
   {
     version: "0.22.1",
     date: "2026-11-19",
