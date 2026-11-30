@@ -1760,6 +1760,36 @@ describe("Tag-Filter", () => {
     expect(await screen.findByText("frontend")).toHaveClass("tag-chip");
   });
 
+  it("zeigt in der Zeile drei Tags und fasst den Rest als +N zusammen", async () => {
+    vi.mocked(db.listTodos).mockResolvedValue([
+      makeTodo({ id: 9, title: "Viele Tags", tags: ["a1", "b2", "c3", "d4", "e5"] }),
+    ]);
+    render(<App />);
+    expect(await screen.findByText("c3")).toHaveClass("tag-chip");
+    expect(screen.queryByText("d4")).not.toBeInTheDocument();
+    const more = screen.getByRole("img", { name: "Weitere Tags: d4, e5" });
+    expect(more).toHaveTextContent("+2");
+    expect(more).toHaveAttribute("title", "d4, e5");
+  });
+
+  it("faerbt die Kategorie-Auswahl statt eines zweiten Badges", async () => {
+    vi.mocked(db.listCategories).mockResolvedValue([
+      { id: 1, name: "Arbeit", color: "#14100c", created_at: "", time_kind: "work" },
+    ] as never);
+    vi.mocked(db.listTodos).mockResolvedValue([
+      makeTodo({ id: 1, title: "Mit", category_id: 1, category_name: "Arbeit", category_color: "#14100c" }),
+      makeTodo({ id: 2, title: "Ohne" }),
+    ]);
+    const { container } = render(<App />);
+    await screen.findByText("Mit");
+    await waitFor(() => expect(container.querySelector(".todo-select.has-category")).not.toBeNull());
+    const [withCat, without] = container.querySelectorAll<HTMLSelectElement>(".todo-select");
+    expect(withCat.style.getPropertyValue("--cat-bg")).toBe("#14100c");
+    expect(withCat.style.getPropertyValue("--cat-ink")).toBe("var(--canvas)");
+    expect(without).not.toHaveClass("has-category");
+    expect(container.querySelector(".category-badge")).toBeNull();
+  });
+
   it("filtert die Liste mit dem gemerkten Tag-Filter", async () => {
     activate();
     vi.mocked(db.listTodos).mockResolvedValue(TODOS);

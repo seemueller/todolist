@@ -45,9 +45,17 @@
   --shadow-lg: 5px 5px 0 var(--ink);
   --shadow-xl: 8px 8px 0 var(--ink);
   --shadow-focus: 5px 5px 0 var(--accent);
+  --shadow-focus-sm: 3px 3px 0 var(--accent);
 
   --transition-fast: 120ms ease;
   --transition-normal: 200ms ease;
+
+  /* Pfeil der Auswahlfelder. Eigenes SVG statt des nativen Pfeils, der in
+     WebKitGTK, Chromium und WebView2 jeweils anders aussieht. Die Strichfarbe
+     steht als Hex in der URL und muss zu --ink / --canvas / --ink-faint passen. */
+  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%2314100c' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  --select-chevron-light: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%23fbeed2' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  --select-chevron-faint: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%238a806f' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
 }
 
 * {
@@ -274,7 +282,7 @@ a:hover {
   border: none;
   border-left: var(--border);
   border-radius: 0;
-  background: var(--surface);
+  background-color: var(--surface);
   color: var(--ink);
   font-family: inherit;
   font-size: 12px;
@@ -290,7 +298,18 @@ a:hover {
 .add-form .date-input:hover,
 .add-form .category-select:hover,
 .add-form .type-select:hover {
-  background: var(--highlight);
+  background-color: var(--highlight);
+}
+
+.add-form .category-select,
+.add-form .type-select {
+  padding-right: 32px;
+}
+
+.add-form .date-input:focus-visible,
+.add-form .category-select:focus-visible,
+.add-form .type-select:focus-visible {
+  background-color: var(--highlight);
 }
 
 .add-form button[type='submit'] {
@@ -469,10 +488,10 @@ a:hover {
 .category-select,
 .filter-select,
 .type-select {
-  padding: 7px 12px;
+  padding: 7px 30px 7px 12px;
   border: var(--border);
   border-radius: var(--radius-pill);
-  background: var(--surface);
+  background-color: var(--surface);
   color: var(--ink);
   font-family: inherit;
   font-size: 12px;
@@ -483,8 +502,55 @@ a:hover {
   outline: none;
 }
 
-.filter-select:hover {
-  background: var(--highlight);
+/* Alle Auswahlfelder der App: eigener Pfeil statt des nativen. Nur
+   background-color, nie die Kurzform background -- die wuerde den Pfeil
+   wieder loeschen. */
+.category-select,
+.filter-select,
+.type-select,
+.todo-select {
+  appearance: none;
+  -webkit-appearance: none;
+  background-image: var(--select-chevron);
+  background-repeat: no-repeat;
+  background-position: right 11px center;
+  background-size: 10px 6px;
+  transition: background-color var(--transition-fast), box-shadow var(--transition-fast);
+}
+
+.category-select:hover,
+.filter-select:hover,
+.type-select:hover {
+  background-color: var(--highlight);
+}
+
+/* outline: none braucht einen Ersatz, sonst sieht man mit der Tastatur nicht,
+   wo man steht. Akzent statt Tinte, damit der Schatten auch neben einem
+   aktiven (schwarzen) Filter auffaellt. */
+.category-select:focus-visible,
+.filter-select:focus-visible,
+.type-select:focus-visible,
+.todo-select:focus-visible {
+  box-shadow: var(--shadow-focus-sm);
+}
+
+/* Ein gesetzter Filter sieht aus wie ein aktiver FilterChip: Tinte als
+   Flaeche. So sieht man auf einen Blick, dass die Liste gefiltert ist. */
+.filter-select.is-active {
+  background-color: var(--ink);
+  background-image: var(--select-chevron-light);
+  color: var(--canvas);
+}
+
+.filter-select.is-active:hover {
+  box-shadow: var(--shadow-sm);
+}
+
+.category-select option,
+.filter-select option,
+.type-select option {
+  background-color: var(--surface);
+  color: var(--ink);
 }
 
 .icon-button {
@@ -670,7 +736,9 @@ a:hover {
 
 /* Titel und Bearbeitung */
 .title {
-  flex: 1;
+  /* Eigene Basis statt 0: sonst gewinnt die Tag-Liste mit ihrer vollen Breite
+     jeden Platzkampf und der Titel bricht nach jedem Wort um. */
+  flex: 1 1 240px;
   min-width: 0;
   font-size: 15px;
   font-weight: 600;
@@ -853,6 +921,12 @@ input[type='date'].date-empty::-webkit-datetime-edit {
   font-size: 10.5px;
 }
 
+.tag-chip--more {
+  background: transparent;
+  color: var(--ink-soft);
+  cursor: default;
+}
+
 .done .tag-chip {
   border-color: var(--ink-ghost);
   background: transparent;
@@ -873,6 +947,15 @@ input[type='date'].date-empty::-webkit-datetime-edit {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
+}
+
+/* In der Zeile höchstens 40 % der Breite; mehr Tags brechen in eine zweite
+   Zeile um, statt dem Titel den Platz zu nehmen. */
+.todo-list .tag-list {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 40%;
+  justify-content: flex-end;
 }
 
 /* Tag-Eingabe im Detailfenster: Chips und Textfeld in einem gerahmten Feld,
@@ -905,11 +988,12 @@ input[type='date'].date-empty::-webkit-datetime-edit {
 
 .todo-select {
   flex-shrink: 0;
-  max-width: 96px;
-  padding: 5px 8px;
+  max-width: 110px;
+  padding: 5px 24px 5px 8px;
   border: var(--border-thin);
   border-radius: var(--radius-sm);
-  background: var(--surface);
+  background-color: var(--surface);
+  background-position: right 8px center;
   color: var(--ink);
   font-family: inherit;
   font-size: 11px;
@@ -921,7 +1005,44 @@ input[type='date'].date-empty::-webkit-datetime-edit {
 }
 
 .todo-select:hover {
-  background: var(--highlight);
+  background-color: var(--highlight);
+}
+
+/* Mit Kategorie ist die Auswahl zugleich das Kategorie-Badge: Flaeche und
+   Schrift kommen aus den Daten (--cat-bg, --cat-ink als Inline-Variablen). */
+.todo-select.has-category {
+  background-color: var(--cat-bg);
+  color: var(--cat-ink);
+}
+
+/* Der Pfeil folgt der Schrift: hell auf dunkler Kategoriefarbe. Die
+   Variable ist entweder var(--ink) oder var(--canvas), siehe readableInk. */
+.todo-select.has-category.on-dark {
+  background-image: var(--select-chevron-light);
+}
+
+.todo-select.has-category:hover {
+  box-shadow: var(--shadow-sm);
+}
+
+/* Ohne Kategorie tritt das Feld zurueck. */
+.todo-select:not(.has-category) {
+  border-style: dashed;
+  background-color: transparent;
+  background-image: var(--select-chevron-faint);
+  color: var(--ink-faint);
+}
+
+.todo-select option {
+  background: var(--surface);
+  color: var(--ink);
+}
+
+.done .todo-select.has-category {
+  border-color: var(--ink-ghost);
+  background-color: transparent;
+  background-image: var(--select-chevron-faint);
+  color: var(--ink-faint);
 }
 
 /* Aktionen */
@@ -929,6 +1050,21 @@ input[type='date'].date-empty::-webkit-datetime-edit {
   display: flex;
   gap: 6px;
   flex-shrink: 0;
+}
+
+/* Bearbeiten und Loeschen treten zurueck, bis die Zeile unter der Maus oder
+   im Fokus liegt. Nicht ganz unsichtbar: man soll wissen, dass es sie gibt.
+   Ohne Maus (Touch) bleiben sie voll da. */
+@media (hover: hover) {
+  .todo-list li .todo-actions {
+    opacity: 0.35;
+    transition: opacity var(--transition-fast);
+  }
+
+  .todo-list li:hover .todo-actions,
+  .todo-list li:focus-within .todo-actions {
+    opacity: 1;
+  }
 }
 
 .action-btn {
@@ -2575,6 +2711,10 @@ input[type='date'].date-empty::-webkit-datetime-edit {
     margin-left: auto;
   }
 
+  .todo-list .tag-list {
+    max-width: 100%;
+  }
+
   .add-form {
     flex-wrap: wrap;
   }
@@ -2590,6 +2730,11 @@ input[type='date'].date-empty::-webkit-datetime-edit {
     flex: 1 1 0;
     border-top: var(--border);
     padding: 10px 12px;
+  }
+
+  .add-form .category-select,
+  .add-form .type-select {
+    padding-right: 32px;
   }
 
   .add-form .date-input {

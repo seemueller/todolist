@@ -79,6 +79,7 @@ Kante links an der Listenzeile und oben auf der Kanban-Karte.
 | `--shadow-lg` | `5px 5px 0 var(--ink)` | Das Hinzufügen-Formular als wichtigstes Element der Seite. |
 | `--shadow-xl` | `8px 8px 0 var(--ink)` | Modal-Panels. |
 | `--shadow-focus` | `5px 5px 0 var(--accent)` | Fokus: der Schatten wechselt auf den Akzent, statt einen Ring zu zeichnen. |
+| `--shadow-focus-sm` | `3px 3px 0 var(--accent)` | Fokus an kleinen Feldern, etwa den Auswahlfeldern. |
 
 ### Bewegung
 
@@ -181,6 +182,16 @@ Filterknopf mit `active`-Zustand. `variant="chip"` ist die freistehende Pille,
 Auswahlfeld für Kategorien. Kapselt die Optionsliste und die Umrechnung zwischen
 leerem Optionswert und `null`.
 
+In der Listenzeile (`todo-select`) ist die Auswahl zugleich das Kategorie-Badge:
+mit Kategorie trägt sie deren Farbe (`has-category`, Inline-Variablen `--cat-bg`/
+`--cat-ink`, `on-dark` für den hellen Pfeil), ohne Kategorie tritt sie gestrichelt
+zurück. Ein `CategoryBadge` daneben kommt nicht dazu.
+
+Alle Auswahlfelder tragen den eigenen Pfeil (`--select-chevron*`) statt des
+nativen und setzen Flächen nur über `background-color` — die Kurzform
+`background` löscht den Pfeil. Ein gesetzter Filter bekommt `is-active` und
+sieht aus wie ein aktiver `FilterChip`.
+
 | Prop | Typ | Bedeutung |
 |---|---|---|
 | `categories` | `Category[]` | Auswahlliste. |
@@ -245,6 +256,10 @@ als bei der Kategorie stehen die drei Werte fest.
 | `type` | `TodoType` | Bug, Task oder Story; bestimmt Text und Farbklasse. |
 
 ### `TagChip`
+
+In der Listenzeile stehen höchstens drei Tags (`LIST_VISIBLE_TAGS`), der Rest als
+`tag-chip--more` („+N", Name im `title` und `aria-label`). Die Tag-Liste nimmt
+dort höchstens 40 % der Zeile.
 
 Ein Tag als Pille. Keine Farbe aus den Daten: Tags haben keine, die Fläche ist
 fest `--surface-muted`. Mit `onRemove` trägt der Chip einen Entfernen-Knopf —

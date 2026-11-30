@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import {
+  type CSSProperties,
   DragEvent,
   FormEvent,
   Fragment,
@@ -46,6 +47,7 @@ import type { TodoFieldsPatch } from "./storeTypes";
 import { matchesTagFilter, type TagFilter } from "./tagFilter";
 import { CATEGORY_COLORS, Category, TODO_TYPE_LABELS, computeBoardOrder, needsRebalance, normalizeTags, rebalanceBoardOrders, sortBoardTodos, sortCategories, sortTodos, type TimeKind, Todo, TodoStatus, type TodoType } from "./types";
 import { APP_VERSION, CHANGELOG } from "./version";
+import { readableInk } from "./contrast";
 import { CustomTitleBar } from "./CustomTitleBar";
 import { McpSettings } from "./McpSettings";
 import { TimeTrackingView } from "./TimeTrackingView";
@@ -65,6 +67,7 @@ const VIEW_OPTIONS: { mode: ViewMode; label: string; Icon: typeof ListViewIcon }
 import {
   BoardViewIcon,
   CategoryBadge,
+  CATEGORY_BADGE_FALLBACK,
   CategorySelect,
   CheckIcon,
   ChevronLeftIcon,
@@ -96,6 +99,9 @@ import {
   UpdateIcon,
 } from "./ui";
 import "./App.css";
+
+/** So viele Tags zeigt eine Listenzeile; der Rest steht als „+N" dahinter. */
+const LIST_VISIBLE_TAGS = 3;
 
 type DueDateFilter = "all" | "today" | "overdue" | "upcoming" | "none";
 
@@ -973,7 +979,7 @@ function App({ migrationError = null }: AppProps) {
               onChange={(e) => setSearchQuery(e.currentTarget.value)}
             />
             <CategorySelect
-              className="filter-select"
+              className={categoryFilter != null ? "filter-select is-active" : "filter-select"}
               categories={categories}
               value={categoryFilter}
               onValueChange={setCategoryFilter}
@@ -1098,20 +1104,45 @@ function App({ migrationError = null }: AppProps) {
 
                 <TypeBadge type={todo.type} />
 
-                {todo.category_name && (
-                  <CategoryBadge color={todo.category_color}>{todo.category_name}</CategoryBadge>
-                )}
-
                 {todo.tags.length > 0 && (
                   <span className="tag-list">
-                    {todo.tags.map((tag) => (
+                    {todo.tags.slice(0, LIST_VISIBLE_TAGS).map((tag) => (
                       <TagChip key={tag} tag={tag} />
                     ))}
+                    {todo.tags.length > LIST_VISIBLE_TAGS && (
+                      <span
+                        className="tag-chip tag-chip--more"
+                        role="img"
+                        title={todo.tags.slice(LIST_VISIBLE_TAGS).join(", ")}
+                        aria-label={`Weitere Tags: ${todo.tags.slice(LIST_VISIBLE_TAGS).join(", ")}`}
+                      >
+                        +{todo.tags.length - LIST_VISIBLE_TAGS}
+                      </span>
+                    )}
                   </span>
                 )}
 
+                {/* Die Auswahl ist zugleich das Kategorie-Badge: sie traegt die
+                    Farbe der Kategorie, ein zweites Etikett daneben waere
+                    dieselbe Information noch einmal. */}
                 <CategorySelect
-                  className="todo-select"
+                  className={[
+                    "todo-select",
+                    todo.category_id != null ? "has-category" : "",
+                    todo.category_id != null && readableInk(todo.category_color) === "var(--canvas)"
+                      ? "on-dark"
+                      : "",
+                  ]
+                    .filter(Boolean)
+                    .join(" ")}
+                  style={
+                    todo.category_id != null
+                      ? ({
+                          "--cat-bg": todo.category_color || CATEGORY_BADGE_FALLBACK,
+                          "--cat-ink": readableInk(todo.category_color),
+                        } as CSSProperties)
+                      : undefined
+                  }
                   categories={categories}
                   value={todo.category_id}
                   onValueChange={(categoryId) => handleUpdateTodoCategory(todo.id, categoryId)}

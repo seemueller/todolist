@@ -253,8 +253,9 @@ test.describe("Category Management", () => {
     const todoCategorySelect = page.locator(".todo-select").first();
     await todoCategorySelect.selectOption("Home");
 
-    // Category badge should appear
-    await expect(page.locator(".category-badge").getByText("Home")).toBeVisible();
+    // Die Auswahl ist zugleich das Badge: sie zeigt die Kategorie eingefaerbt
+    await expect(todoCategorySelect).toHaveClass(/has-category/);
+    await expect(todoCategorySelect.locator("option:checked")).toHaveText("Home");
   });
 
   test("can filter todos by category", async ({ page }) => {
@@ -742,7 +743,7 @@ test.describe("Brett-Filter", () => {
     await input.fill("Arbeit-Aufgabe");
     await page.getByRole("button", { name: /Aufgabe hinzufügen/i }).click();
     await page.locator(".todo-select").first().selectOption("Arbeit");
-    await expect(page.locator(".category-badge").getByText("Arbeit")).toBeVisible();
+    await expect(page.locator(".todo-select.has-category").first()).toBeVisible();
 
     await input.fill("Aufgabe ohne Kategorie");
     await page.getByRole("button", { name: /Aufgabe hinzufügen/i }).click();

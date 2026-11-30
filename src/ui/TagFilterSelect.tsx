@@ -30,7 +30,7 @@ export function TagFilterSelect({
   return (
     <div className={classes} {...rest}>
       <select
-        className="filter-select"
+        className={activeId !== null ? "filter-select is-active" : "filter-select"}
         aria-label="Tag-Filter"
         value={activeId ?? ""}
         onChange={(e) => onActiveChange(e.currentTarget.value || null)}
