@@ -12,7 +12,7 @@
 
 import { useState } from "react";
 import type { KeyboardEvent } from "react";
-import { Category, Todo, draftTags, normalizeTags, type TodoType } from "./types";
+import { Category, Todo, draftTags, formatCompletedAt, normalizeTags, type TodoType } from "./types";
 import type { TodoFieldsPatch } from "./storeTypes";
 import { loadTodoModalSize, saveTodoModalSize } from "./listPrefs";
 import { TagInput } from "./TagInput";
@@ -147,6 +147,9 @@ export function TodoDetailModal({
     }
   }
 
+  // Zeigt den gespeicherten Stand: der Status wird hier nicht bearbeitet.
+  const completedLabel = formatCompletedAt(todo.completed_at);
+
   return (
     <Modal
       variant="todo"
@@ -256,6 +259,10 @@ export function TodoDetailModal({
             onDraftChange={setTagDraft}
           />
         </div>
+
+        {completedLabel && (
+          <p className="todo-modal-completed">Erledigt am {completedLabel}</p>
+        )}
 
         {error && <p className="todo-modal-error">{error}</p>}
       </div>

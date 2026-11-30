@@ -84,6 +84,20 @@ describe("TodoDetailModal — Fenstergroesse", () => {
   });
 });
 
+describe("TodoDetailModal — Erledigt am", () => {
+  it("zeigt den Zeitpunkt, wenn die Aufgabe einen hat", () => {
+    // Aus lokalen Bestandteilen, damit der Test in jeder Zeitzone gilt.
+    const completedAt = new Date(2026, 10, 30, 14, 5).toISOString();
+    renderModal({ status: "done", done: true, completed_at: completedAt });
+    expect(screen.getByText("Erledigt am 30.11.2026, 14:05")).toBeInTheDocument();
+  });
+
+  it("zeigt nichts ohne Zeitpunkt -- offen oder vor dem Update erledigt", () => {
+    renderModal({ status: "done", done: true, completed_at: null });
+    expect(screen.queryByText(/Erledigt am/)).not.toBeInTheDocument();
+  });
+});
+
 describe("TodoDetailModal", () => {
   it("shows the current values of the todo", () => {
     renderModal({ description: "Belege holen", type: "bug", due_date: "2026-09-20" });
