@@ -2,6 +2,11 @@
 
 Alle bemerkenswerten Änderungen an diesem Projekt werden in dieser Datei dokumentiert.
 
+## [0.25.0] - 2026-12-16
+
+### Hinzugefügt
+- **Aktuelle Uhrzeit in der Zeiterfassung:** In der aktuellen Woche markiert ein Strich mit Uhrzeit-Fähnchen minutengenau, wie spät es ist; die laufende Stunde ist links hervorgehoben. Die Markierung rückt jede Minute weiter, und die Viertelstunde darunter bleibt buchbar.
+
 ## [0.24.0] - 2026-11-30
 
 ### Hinzugefügt

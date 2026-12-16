@@ -1,4 +1,4 @@
-export const APP_VERSION = "0.24.0";
+export const APP_VERSION = "0.25.0";
 
 export interface ChangelogEntry {
   version: string;
@@ -7,6 +7,13 @@ export interface ChangelogEntry {
 }
 
 export const CHANGELOG: ChangelogEntry[] = [
+  {
+    version: "0.25.0",
+    date: "2026-12-16",
+    changes: [
+      "Die Zeiterfassung zeigt in der aktuellen Woche, wie spät es ist: ein Strich mit Uhrzeit in der Spalte von heute",
+    ],
+  },
   {
     version: "0.24.0",
     date: "2026-11-30",
