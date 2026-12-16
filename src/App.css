@@ -2575,6 +2575,10 @@ button.markdown-check:not(.checked):hover {
   font-size: 10.5px;
 }
 
+.time-hour-label.now {
+  background: var(--highlight);
+}
+
 .time-grid-row + .time-grid-row .time-cell,
 .time-grid-row + .time-grid-row .time-hour-label {
   border-top: 1px solid var(--ink-line);
@@ -2612,6 +2616,39 @@ button.markdown-check:not(.checked):hover {
   text-overflow: ellipsis;
   white-space: nowrap;
   pointer-events: none;
+}
+
+/* Jetzt-Markierung: spannt sich ueber die Stunde des heutigen Tages und liegt
+   ueber den Notizen. Tinte mit hellem Saum, damit der Strich auf jeder
+   Kategoriefarbe steht; Zeigerereignisse gehen durch zum Malen. */
+.time-now {
+  position: relative;
+  z-index: 2;
+  pointer-events: none;
+}
+
+.time-now-line {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 4px;
+  background: var(--ink);
+  box-shadow: 0 0 0 1.5px var(--surface);
+  transform: translateX(-50%);
+}
+
+.time-now-flag {
+  position: absolute;
+  bottom: 100%;
+  padding: 1px 4px;
+  border: var(--border-thin);
+  border-radius: var(--radius-sm);
+  background: var(--highlight);
+  color: var(--ink);
+  font-size: 10.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.1;
 }
 
 .time-cell:hover {
