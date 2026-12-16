@@ -61,6 +61,7 @@ diese Klasse setzen, sonst schalten `1`/`2`/`3` dahinter die Ansicht um.
 - `src/tauri-versions.test.ts` — npm-Pakete `@tauri-apps/*` und ihre Rust-Crates auf gleicher Minor (sonst bricht `tauri build` im Release-Workflow), genau eine Kopie von `@tauri-apps/api`
 - `src/contrast.test.ts` — readable text colour on a category colour; guards the hex values against the tokens in `App.css`
 - `src/TimeTrackingView.test.tsx` — time-tracking view (`timeDb` is mocked)
+- `src/TimeTrackingNow.test.tsx` — die Jetzt-Markierung im Wochenraster (Fake-Timer): Lage, Minutentakt, Mitternacht, andere Woche
 - `src/TimeStatsModal.test.tsx` — the time-tracking breakdown per category (`timeDb` is mocked)
 - `src/review.test.ts` — der Wochen-Rückblick: erledigte Aufgaben je lokalem Tag, Arbeitszeit je Tag
 - `src/ReviewModal.test.tsx` — das Rückblick-Fenster (`timeDb` und `db` gemockt)

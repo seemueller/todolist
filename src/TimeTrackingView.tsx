@@ -48,6 +48,7 @@ import {
   toDateKey,
   weekDays,
 } from "./timeSlots";
+import { useNow } from "./useNow";
 import * as timeDb from "./timeDb";
 import { listDeletedTodos } from "./db";
 import { todoLabel, todoOptions } from "./timeTodos";
@@ -134,7 +135,16 @@ export function TimeTrackingView({ categories, todos, onManageCategories }: Time
   const [trashedTodos, setTrashedTodos] = useState<Todo[]>([]);
 
   const days = useMemo(() => weekDays(monday, settings.showWeekend), [monday, settings.showWeekend]);
-  const today = toDateKey(new Date());
+  // Der Minutentakt schiebt die Jetzt-Markierung und laesst "heute" ueber
+  // Mitternacht mitwandern.
+  const now = useNow();
+  const today = toDateKey(now);
+  const nowHour = now.getHours();
+  const nowMinute = now.getMinutes();
+  // -1, wenn heute nicht angezeigt wird: andere Woche, ausgeblendetes Wochenende.
+  const todayIndex = days.indexOf(today);
+  const nowLabel = `${String(nowHour).padStart(2, "0")}:${String(nowMinute).padStart(2, "0")}`;
+  const nowOffset = `${(nowMinute / 60) * 100}%`;
   const thisMonday = startOfWeek(today);
 
   useEffect(() => {
@@ -531,7 +541,12 @@ export function TimeTrackingView({ categories, todos, onManageCategories }: Time
 
             {dayHours().map((hour) => (
               <div key={hour} className="time-grid-row">
-                <span className="time-hour-label" style={{ gridRow: 1, gridColumn: 1 }}>
+                <span
+                  className={`time-hour-label ${
+                    todayIndex >= 0 && hour === nowHour ? "now" : ""
+                  }`}
+                  style={{ gridRow: 1, gridColumn: 1 }}
+                >
                   {String(hour).padStart(2, "0")}
                 </span>
                 {days.map((day, dayIndex) =>
@@ -591,6 +606,27 @@ export function TimeTrackingView({ categories, todos, onManageCategories }: Time
                       </span>
                     );
                   })
+                )}
+                {todayIndex >= 0 && hour === nowHour && (
+                  <span
+                    className="time-now"
+                    role="img"
+                    aria-label={`Jetzt ${nowLabel}`}
+                    style={{
+                      gridRow: 1,
+                      gridColumn: `${gridColumnOf(todayIndex, 0)} / span ${SLOTS_PER_HOUR}`,
+                    }}
+                  >
+                    <span className="time-now-line" style={{ left: nowOffset }} />
+                    {/* Das Faehnchen verschiebt sich um denselben Anteil seiner
+                        eigenen Breite und bleibt so immer in der Tagesspalte. */}
+                    <span
+                      className="time-now-flag"
+                      style={{ left: nowOffset, transform: `translateX(-${nowOffset})` }}
+                    >
+                      {nowLabel}
+                    </span>
+                  </span>
                 )}
               </div>
             ))}
